@@ -1,29 +1,28 @@
 export class LocalInterpolationProvider {
-  constructor({ address, engine, workflow }) {
+  constructor({ address, engine }) {
     this.address = String(address || "http://127.0.0.1:8188").replace(/\/$/, "");
     this.engine = engine;
-    this.workflow = workflow;
   }
 
   async interpolateSequence(files, options, onStatus) {
-    if (!this.workflow) {
-      throw new Error(`Load a ${this.engine} API workflow JSON before exporting.`);
+    if (files.length < 2) {
+      throw new Error("ComfyUI interpolation requires at least two images.");
+    }
+    if (this.engine === "FILM" && options.framesPerTransition > 1000) {
+      throw new Error("FILM supports up to 1000 frames per transition. Reduce Seconds each or the frame rate.");
     }
 
     const uploadedNames = [];
     for (let index = 0; index < files.length; index += 1) {
       onStatus(`Uploading image ${index + 1} of ${files.length}…`);
-      const name = await uploadImage(this.address, files[index], index);
+      const image = await prepareImage(files[index], options);
+      const name = await uploadImage(this.address, image, index);
       uploadedNames.push(name);
     }
 
-    const workflow = substitutePlaceholders(this.workflow, {
-      "{{INPUT_IMAGES}}": uploadedNames,
-      "{{FRAME_COUNT}}": options.framesPerTransition,
-      "{{FPS}}": options.fps,
-      "{{WIDTH}}": options.width,
-      "{{HEIGHT}}": options.height,
-      "{{OUTPUT_FILENAME}}": options.filename.replace(/\.mp4$/i, ""),
+    const { workflow, outputNodeId } = createInterpolationWorkflow(uploadedNames, {
+      engine: this.engine,
+      multiplier: options.framesPerTransition,
     });
 
     onStatus(`Starting ${this.engine} interpolation…`);
@@ -39,26 +38,55 @@ export class LocalInterpolationProvider {
     const { prompt_id: promptId } = await promptResponse.json();
     if (!promptId) throw new Error("ComfyUI did not return a prompt ID.");
 
-    const output = await waitForOutput(this.address, promptId, onStatus);
-    if (!output) throw new Error("ComfyUI finished without a video output.");
-
-    onStatus("Downloading interpolated MP4…");
-    const params = new URLSearchParams({
-      filename: output.filename,
-      subfolder: output.subfolder || "",
-      type: output.type || "output",
-    });
-    const videoResponse = await fetch(`${this.address}/view?${params}`);
-    if (!videoResponse.ok) {
-      throw new Error(`Could not download ComfyUI output: ${await videoResponse.text()}`);
-    }
-    return videoResponse.blob();
+    const outputs = await waitForOutput(this.address, promptId, outputNodeId, onStatus);
+    onStatus(`Downloading ${outputs.length} interpolated frames…`);
+    return Promise.all(outputs.map(async (output) => {
+      const params = new URLSearchParams({
+        filename: output.filename,
+        subfolder: output.subfolder || "",
+        type: output.type || "output",
+      });
+      const response = await fetch(`${this.address}/view?${params}`);
+      if (!response.ok) {
+        throw new Error(`Could not download ComfyUI frame: ${await response.text()}`);
+      }
+      return response.blob();
+    }));
   }
 }
 
-async function uploadImage(address, file, index) {
+async function prepareImage(file, options) {
+  const bitmap = await createImageBitmap(file);
+  const canvas = document.createElement("canvas");
+  canvas.width = options.width;
+  canvas.height = options.height;
+  const context = canvas.getContext("2d", { alpha: false });
+  if (!context) {
+    bitmap.close();
+    throw new Error("Could not prepare images for ComfyUI.");
+  }
+  context.fillStyle = options.background;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  const scale = options.fit === "cover"
+    ? Math.max(canvas.width / bitmap.width, canvas.height / bitmap.height)
+    : Math.min(canvas.width / bitmap.width, canvas.height / bitmap.height);
+  const width = bitmap.width * scale;
+  const height = bitmap.height * scale;
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(bitmap, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+  bitmap.close();
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error(`Could not prepare ${file.name} for ComfyUI.`));
+    }, "image/png");
+  });
+}
+
+async function uploadImage(address, image, index) {
   const form = new FormData();
-  form.append("image", file, `gooderer-${index + 1}-${file.name}`);
+  form.append("image", image, `gooderer-${index + 1}.png`);
   form.append("overwrite", "true");
   const response = await fetch(`${address}/upload/image`, {
     method: "POST",
@@ -71,38 +99,78 @@ async function uploadImage(address, file, index) {
   return result.name;
 }
 
-function substitutePlaceholders(value, replacements) {
-  if (Array.isArray(value)) {
-    return value.flatMap((entry) => {
-      if (typeof entry === "string" && replacements[entry]) {
-        const replacement = replacements[entry];
-        return Array.isArray(replacement) ? replacement : [replacement];
-      }
-      return [substitutePlaceholders(entry, replacements)];
+export function createInterpolationWorkflow(uploadedNames, { engine, multiplier }) {
+  if (uploadedNames.length < 2) {
+    throw new Error("ComfyUI interpolation requires at least two images.");
+  }
+  if (engine !== "RIFE" && engine !== "FILM") {
+    throw new Error(`Unsupported interpolation engine: ${engine}`);
+  }
+  if (!Number.isInteger(multiplier) || multiplier < (engine === "FILM" ? 2 : 1)) {
+    throw new Error(`${engine} interpolation requires a valid frame multiplier.`);
+  }
+  if (engine === "FILM" && multiplier > 1000) {
+    throw new Error("FILM supports up to 1000 frames per transition. Reduce Seconds each or the frame rate.");
+  }
+
+  const workflow = {};
+  uploadedNames.forEach((name, index) => {
+    const nodeId = String(index + 1);
+    workflow[nodeId] = {
+      class_type: "LoadImage",
+      inputs: { image: name },
+    };
+  });
+
+  let batchNodeId = "1";
+  for (let index = 1; index < uploadedNames.length; index += 1) {
+    const nodeId = String(uploadedNames.length + index);
+    workflow[nodeId] = {
+      class_type: "ImageBatch",
+      inputs: {
+        image1: [batchNodeId, 0],
+        image2: [String(index + 1), 0],
+      },
+    };
+    batchNodeId = nodeId;
+  }
+
+  const interpolationNodeId = String(uploadedNames.length * 2);
+  const interpolationInputs = {
+    frames: [batchNodeId, 0],
+    clear_cache_after_n_frames: 2,
+    multiplier,
+  };
+  if (engine === "RIFE") {
+    Object.assign(interpolationInputs, {
+      ckpt_name: "rife49.pth",
+      fast_mode: true,
+      ensemble: true,
+      scale_factor: 1,
+      dtype: "float32",
+      torch_compile: false,
+      batch_size: 1,
     });
+  } else {
+    interpolationInputs.ckpt_name = "film_net_fp32.pt";
   }
-  if (typeof value === "object" && value !== null) {
-    const copy = {};
-    for (const [key, entry] of Object.entries(value)) {
-      copy[key] = substitutePlaceholders(entry, replacements);
-    }
-    return copy;
-  }
-  if (typeof value === "string") {
-    if (Object.prototype.hasOwnProperty.call(replacements, value)) {
-      return replacements[value];
-    }
-    for (const [placeholder, replacement] of Object.entries(replacements)) {
-      if (value === placeholder) return replacement;
-      if (typeof replacement === "string" || typeof replacement === "number") {
-        value = value.replaceAll(placeholder, String(replacement));
-      }
-    }
-  }
-  return value;
+  workflow[interpolationNodeId] = {
+    class_type: `${engine} VFI`,
+    inputs: interpolationInputs,
+  };
+
+  const outputNodeId = String(uploadedNames.length * 2 + 1);
+  workflow[outputNodeId] = {
+    class_type: "SaveImage",
+    inputs: {
+      images: [interpolationNodeId, 0],
+      filename_prefix: "Gooderer/interpolated",
+    },
+  };
+  return { workflow, outputNodeId };
 }
 
-async function waitForOutput(address, promptId, onStatus) {
+async function waitForOutput(address, promptId, outputNodeId, onStatus) {
   for (let attempt = 0; attempt < 900; attempt += 1) {
     const response = await fetch(`${address}/history/${promptId}`);
     if (!response.ok) {
@@ -115,18 +183,11 @@ async function waitForOutput(address, promptId, onStatus) {
         const messages = entry.status.messages?.map((message) => message[1]?.error).filter(Boolean);
         throw new Error(messages?.length ? messages.join("\n") : "ComfyUI reported an interpolation error.");
       }
-      for (const nodeOutput of Object.values(entry.outputs || {})) {
-        for (const image of nodeOutput.images || []) {
-          if (/\.mp4$/i.test(image.filename || "") || /mp4/i.test(image.format || "")) {
-            return image;
-          }
-        }
-        for (const video of nodeOutput.videos || []) {
-          if (video.filename) return video;
-        }
-        if (nodeOutput.gifs?.length) return nodeOutput.gifs[0];
+      const images = entry.outputs?.[outputNodeId]?.images;
+      if (images?.length) return images;
+      if (entry.status?.completed === true) {
+        throw new Error("ComfyUI finished without interpolated frames.");
       }
-      if (entry.status?.completed === true) return null;
     }
     if (attempt % 10 === 0) onStatus("Waiting for ComfyUI interpolation…");
     await new Promise((resolve) => setTimeout(resolve, 1000));
