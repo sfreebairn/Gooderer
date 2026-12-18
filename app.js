@@ -30,6 +30,12 @@ const downloadLogBtn = document.querySelector("#download-log-btn");
 const clearLogBtn = document.querySelector("#clear-log-btn");
 const bar = document.querySelector("#bar");
 const barFill = document.querySelector("#bar-fill");
+const playAfterRenderInput = document.querySelector("#play-after-render");
+const renderedPanel = document.querySelector("#rendered-panel");
+const renderedMeta = document.querySelector("#rendered-meta");
+const renderedVideo = document.querySelector("#rendered-video");
+const renderedSaveBtn = document.querySelector("#rendered-save-btn");
+const renderedCloseBtn = document.querySelector("#rendered-close-btn");
 
 const items = [];
 let selectedId = null;
@@ -86,6 +92,130 @@ backgroundInput.addEventListener("input", applyStageLook);
 previewBtn.addEventListener("click", togglePreview);
 exportBtn.addEventListener("click", exportVideo);
 cancelBtn.addEventListener("click", cancelExport);
+
+// ---- Play after render + rendered video player -----------------------------
+
+const PLAY_AFTER_RENDER_KEY = "gooderer.playAfterRender";
+let renderedUrl = null;
+let renderedBlob = null;
+let renderedFilename = "gooderer.mp4";
+
+function loadPlayAfterRenderPreference() {
+  if (!playAfterRenderInput) return;
+  try {
+    const stored = localStorage.getItem(PLAY_AFTER_RENDER_KEY);
+    if (stored === "0" || stored === "false") playAfterRenderInput.checked = false;
+    else if (stored === "1" || stored === "true") playAfterRenderInput.checked = true;
+  } catch {
+    // localStorage can be unavailable (private mode, blocked storage); keep the default.
+  }
+}
+
+playAfterRenderInput?.addEventListener("change", () => {
+  try {
+    localStorage.setItem(PLAY_AFTER_RENDER_KEY, playAfterRenderInput.checked ? "1" : "0");
+  } catch {
+    // Preference simply won't persist.
+  }
+});
+
+function revokeRenderedUrl() {
+  if (renderedUrl) {
+    URL.revokeObjectURL(renderedUrl);
+    renderedUrl = null;
+  }
+}
+
+const META_SEPARATOR = " \u00b7 ";
+
+function formatRenderedMeta({ filename, mode, width, height, size }) {
+  const parts = [filename, mode];
+  if (width && height) parts.push(`${width}\u00d7${height}`);
+  parts.push(formatBytes(size));
+  return parts.join(META_SEPARATOR);
+}
+
+function showRenderedVideo(blob, info) {
+  if (!renderedPanel || !renderedVideo || !blob) return;
+  stopPreview();
+  renderedVideo.pause();
+  revokeRenderedUrl();
+  renderedBlob = blob;
+  renderedFilename = info.filename;
+  renderedUrl = URL.createObjectURL(blob);
+  renderedVideo.src = renderedUrl;
+  renderedMeta.textContent = formatRenderedMeta({ ...info, size: blob.size });
+  renderedPanel.hidden = false;
+  renderedVideo.load();
+
+  const autoplay = Boolean(playAfterRenderInput?.checked);
+  logEvent("info", `Rendered video loaded into the in-app player: ${renderedMeta.textContent}.`, {
+    playAfterRender: autoplay ? "on" : "off",
+  });
+  if (!autoplay) {
+    logEvent("info", "Play after render is off, so the rendered video is paused at the start. Press Play in the player to watch it.");
+    return;
+  }
+  try {
+    renderedPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch {
+    renderedPanel.scrollIntoView();
+  }
+  const playPromise = renderedVideo.play();
+  if (playPromise && typeof playPromise.then === "function") {
+    playPromise
+      .then(() => logEvent("info", "Playing the rendered video in the app."))
+      .catch((error) => {
+        logEvent("info", "Autoplay was blocked by the browser. Press Play in the Rendered video player to watch it.",
+          error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+      });
+  }
+}
+
+renderedVideo?.addEventListener("loadedmetadata", () => {
+  if (!renderedMeta || !renderedVideo.videoWidth || !renderedVideo.videoHeight) return;
+  // Prefer the real encoded dimensions once the browser has read them.
+  const parts = renderedMeta.textContent.split(META_SEPARATOR);
+  const actual = `${renderedVideo.videoWidth}\u00d7${renderedVideo.videoHeight}`;
+  const sizeIndex = parts.findIndex((part) => /^\d+\u00d7\d+$/.test(part));
+  if (sizeIndex >= 0) {
+    if (parts[sizeIndex] === actual) return;
+    parts[sizeIndex] = actual;
+  } else {
+    parts.splice(Math.max(1, parts.length - 1), 0, actual);
+  }
+  renderedMeta.textContent = parts.join(META_SEPARATOR);
+});
+
+renderedSaveBtn?.addEventListener("click", async () => {
+  if (!renderedBlob) return;
+  try {
+    const { handle, canceled } = await pickDownloadLocation(renderedFilename);
+    if (canceled) {
+      logEvent("info", "Save copy canceled in the Save dialog.");
+      return;
+    }
+    if (handle) await saveBlobToHandle(renderedBlob, handle);
+    else downloadBlob(renderedBlob, renderedFilename);
+    logEvent("info", `Saved another copy of ${renderedFilename} (${formatBytes(renderedBlob.size)}).`);
+    setStatus(`Saved ${renderedFilename} \u00b7 ${formatBytes(renderedBlob.size)}`);
+  } catch (error) {
+    logEvent("error", "Could not save a copy of the rendered video.", error instanceof Error ? (error.stack || error.message) : String(error));
+    setStatus("Could not save a copy of the rendered video. See the Log below.", true);
+  }
+});
+
+renderedCloseBtn?.addEventListener("click", () => {
+  if (!renderedVideo) return;
+  renderedVideo.pause();
+  renderedPanel.hidden = true;
+  logEvent("info", "Rendered video player closed.");
+});
+
+window.addEventListener("beforeunload", () => {
+  renderedVideo?.pause();
+  revokeRenderedUrl();
+});
 
 function isFileDrag(event) {
   return [...(event.dataTransfer?.types || [])].includes("Files");
@@ -752,6 +882,7 @@ async function exportVideo() {
       setStatus(`Saved ${filename} · ${formatBytes(video.size)}`);
       saved = true;
       logEvent("info", `Export finished: saved ${filename} (${formatBytes(video.size)}, ${video.size} bytes).`);
+      showRenderedVideo(video, { filename, mode: `ComfyUI + ${engine}`, width, height });
       return;
     }
 
@@ -820,6 +951,7 @@ async function exportVideo() {
     setStatus(`Saved ${filename} · ${formatBytes(blob.size)}`);
     saved = true;
     logEvent("info", `Export finished: saved ${filename} (${formatBytes(blob.size)}, ${blob.size} bytes).`);
+    showRenderedVideo(blob, { filename, mode: "Browser", width, height });
   } catch (error) {
     if (currentJob === jobId) {
       const message = error instanceof Error ? error.message : String(error || "Export failed.");
@@ -910,6 +1042,7 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 15000);
 }
 
+loadPlayAfterRenderPreference();
 updateSummary();
 applyStageLook();
 updateButtons();
