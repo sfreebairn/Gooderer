@@ -1,0 +1,9 @@
+services/
+services/**
+*.safetensors
+*.pth
+*.pt
+*.ckpt
+*.bin
+*.exe
+*.msi
