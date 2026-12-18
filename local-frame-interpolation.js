@@ -23,6 +23,7 @@ export class LocalInterpolationProvider {
     const { workflow, outputNodeId } = createInterpolationWorkflow(uploadedNames, {
       engine: this.engine,
       multiplier: options.framesPerTransition,
+      frameRate: options.frameRate,
     });
 
     onStatus(`Starting ${this.engine} interpolation…`);
@@ -38,20 +39,18 @@ export class LocalInterpolationProvider {
     const { prompt_id: promptId } = await promptResponse.json();
     if (!promptId) throw new Error("ComfyUI did not return a prompt ID.");
 
-    const outputs = await waitForOutput(this.address, promptId, outputNodeId, onStatus);
-    onStatus(`Downloading ${outputs.length} interpolated frames…`);
-    return Promise.all(outputs.map(async (output) => {
-      const params = new URLSearchParams({
-        filename: output.filename,
-        subfolder: output.subfolder || "",
-        type: output.type || "output",
-      });
-      const response = await fetch(`${this.address}/view?${params}`);
-      if (!response.ok) {
-        throw new Error(`Could not download ComfyUI frame: ${await response.text()}`);
-      }
-      return response.blob();
-    }));
+    const output = await waitForOutput(this.address, promptId, outputNodeId, onStatus);
+    onStatus("Downloading interpolated MP4…");
+    const params = new URLSearchParams({
+      filename: output.filename,
+      subfolder: output.subfolder || "",
+      type: output.type || "output",
+    });
+    const response = await fetch(`${this.address}/view?${params}`);
+    if (!response.ok) {
+      throw new Error(`Could not download ComfyUI video: ${await response.text()}`);
+    }
+    return response.blob();
   }
 }
 
@@ -99,7 +98,7 @@ async function uploadImage(address, image, index) {
   return result.name;
 }
 
-export function createInterpolationWorkflow(uploadedNames, { engine, multiplier }) {
+export function createInterpolationWorkflow(uploadedNames, { engine, multiplier, frameRate }) {
   if (uploadedNames.length < 2) {
     throw new Error("ComfyUI interpolation requires at least two images.");
   }
@@ -111,6 +110,9 @@ export function createInterpolationWorkflow(uploadedNames, { engine, multiplier 
   }
   if (engine === "FILM" && multiplier > 1000) {
     throw new Error("FILM supports up to 1000 frames per transition. Reduce Seconds each or the frame rate.");
+  }
+  if (!Number.isFinite(frameRate) || frameRate <= 0) {
+    throw new Error("ComfyUI interpolation requires a valid frame rate.");
   }
 
   const workflow = {};
@@ -161,10 +163,15 @@ export function createInterpolationWorkflow(uploadedNames, { engine, multiplier 
 
   const outputNodeId = String(uploadedNames.length * 2 + 1);
   workflow[outputNodeId] = {
-    class_type: "SaveImage",
+    class_type: "VHS_VideoCombine",
     inputs: {
       images: [interpolationNodeId, 0],
+      frame_rate: frameRate,
+      loop_count: 0,
       filename_prefix: "Gooderer/interpolated",
+      format: "video/h264-mp4",
+      pingpong: false,
+      save_output: true,
     },
   };
   return { workflow, outputNodeId };
@@ -183,10 +190,11 @@ async function waitForOutput(address, promptId, outputNodeId, onStatus) {
         const messages = entry.status.messages?.map((message) => message[1]?.error).filter(Boolean);
         throw new Error(messages?.length ? messages.join("\n") : "ComfyUI reported an interpolation error.");
       }
-      const images = entry.outputs?.[outputNodeId]?.images;
-      if (images?.length) return images;
+      const output = entry.outputs?.[outputNodeId];
+      const videos = output?.videos || output?.gifs;
+      if (videos?.length) return videos[0];
       if (entry.status?.completed === true) {
-        throw new Error("ComfyUI finished without interpolated frames.");
+        throw new Error("ComfyUI finished without an interpolated MP4.");
       }
     }
     if (attempt % 10 === 0) onStatus("Waiting for ComfyUI interpolation…");
