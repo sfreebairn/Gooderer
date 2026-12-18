@@ -16,7 +16,6 @@ const fitInput = document.querySelector("#fit");
 const backgroundInput = document.querySelector("#background");
 const interpolationInput = document.querySelector("#interpolation");
 const comfyAddressInput = document.querySelector("#comfy-address");
-const workflowFileInput = document.querySelector("#workflow-file");
 const filenameInput = document.querySelector("#filename");
 const previewBtn = document.querySelector("#preview-btn");
 const exportBtn = document.querySelector("#export-btn");
@@ -26,7 +25,6 @@ const bar = document.querySelector("#bar");
 const barFill = document.querySelector("#bar-fill");
 
 const items = [];
-let interpolationWorkflow = null;
 let selectedId = null;
 let previewTimer = null;
 let jobId = 0;
@@ -73,20 +71,6 @@ sizeInput.addEventListener("change", () => {
 });
 fitInput.addEventListener("change", applyStageLook);
 backgroundInput.addEventListener("input", applyStageLook);
-workflowFileInput.addEventListener("change", async () => {
-  const [file] = workflowFileInput.files;
-  if (!file) {
-    interpolationWorkflow = null;
-    return;
-  }
-  try {
-    interpolationWorkflow = JSON.parse(await file.text());
-    setStatus(`Loaded ${file.name}`);
-  } catch (error) {
-    interpolationWorkflow = null;
-    setStatus(error instanceof SyntaxError ? "Workflow JSON is invalid." : "Could not read workflow JSON.");
-  }
-});
 previewBtn.addEventListener("click", togglePreview);
 exportBtn.addEventListener("click", exportVideo);
 cancelBtn.addEventListener("click", cancelExport);
@@ -519,32 +503,28 @@ async function exportVideo() {
   let encoder = null;
   try {
     const interpolationMode = interpolationInput.value;
+    let interpolatedFrames = null;
     if (interpolationMode !== "browser") {
       const engine = interpolationMode === "rife" ? "RIFE" : "FILM";
       const provider = new LocalInterpolationProvider({
         address: comfyAddressInput.value,
         engine,
-        workflow: interpolationWorkflow,
       });
-      const blob = await provider.interpolateSequence(
+      interpolatedFrames = await provider.interpolateSequence(
         items.map((item) => item.file),
         {
-          fps,
-          framesPerTransition: Math.max(1, Math.round(seconds * fps)),
+          framesPerTransition: Math.max(
+            interpolationMode === "film" ? 2 : 1,
+            Math.round(seconds * fps),
+          ),
           width,
           height,
-          filename,
+          fit: fitInput.value,
+          background: backgroundInput.value,
         },
         (message) => setStatus(message),
       );
       if (currentJob !== jobId) return;
-      if (pickerResult.handle) {
-        await saveBlobToHandle(blob, pickerResult.handle);
-      } else {
-        downloadBlob(blob, filename);
-      }
-      setStatus(`Saved ${filename} · ${formatBytes(blob.size)}`);
-      return;
     }
 
     const config = await resolveConfig(width, height, fps);
@@ -572,13 +552,14 @@ async function exportVideo() {
     const { canvas, ctx } = makeCanvas(width, height);
     const frameDuration = Math.round(1_000_000 / fps);
     let frameIndex = 0;
-    const totalFrames = items.length * framesPerImage;
+    const totalFrames = interpolatedFrames?.length || items.length * framesPerImage;
 
-    for (let imageIndex = 0; imageIndex < items.length; imageIndex += 1) {
+    const frameSourceCount = interpolatedFrames?.length || items.length;
+    for (let imageIndex = 0; imageIndex < frameSourceCount; imageIndex += 1) {
       if (currentJob !== jobId) return;
       const item = items[imageIndex];
-      setStatus(`Encoding ${imageIndex + 1} of ${items.length}…`);
-      const bitmap = await createImageBitmap(item.file);
+      setStatus(`Encoding ${imageIndex + 1} of ${frameSourceCount}…`);
+      const bitmap = await createImageBitmap(interpolatedFrames ? interpolatedFrames[imageIndex] : item.file);
       if (currentJob !== jobId) {
         bitmap.close();
         return;
@@ -586,7 +567,8 @@ async function exportVideo() {
       drawStill(ctx, bitmap, width, height);
       bitmap.close();
 
-      for (let copy = 0; copy < framesPerImage; copy += 1) {
+      const copies = interpolatedFrames ? 1 : framesPerImage;
+      for (let copy = 0; copy < copies; copy += 1) {
         if (currentJob !== jobId) return;
         const timestamp = frameIndex * frameDuration;
         const frame = new VideoFrame(canvas, { timestamp, duration: frameDuration });

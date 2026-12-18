@@ -44,21 +44,12 @@ Git and Python when they are missing.
 ## Local frame interpolation
 
 The app can send image sequences to a local ComfyUI server using RIFE or FILM.
-Set the ComfyUI address to `http://127.0.0.1:8188` by default, start ComfyUI with
-CORS enabled for local browser access, and select an API-format workflow JSON exported
-from ComfyUI.
+Start ComfyUI with CORS enabled for local browser access and choose ComfyUI + RIFE
+or ComfyUI + FILM in Gooderer. Gooderer builds the ComfyUI workflow automatically,
+then encodes the returned frames as an MP4 in the browser.
 
 Example workflow startup:
 
 ```bash
 python main.py --enable-cors-header "*"
 ```
-
-The workflow JSON can use these placeholders:
-
-- `{{INPUT_IMAGES}}`
-- `{{FRAME_COUNT}}`
-- `{{FPS}}`
-- `{{WIDTH}}`
-- `{{HEIGHT}}`
-- `{{OUTPUT_FILENAME}}`
