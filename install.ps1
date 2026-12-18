@@ -125,6 +125,21 @@ if (-not $SkipComfyUI) {
     & $venvPython -m pip install -r $frameRequirements
   }
 
+  $videoHelperDirectory = Join-Path $customNodesDirectory "ComfyUI-VideoHelperSuite"
+  if (-not (Test-Path (Join-Path $videoHelperDirectory ".git"))) {
+    Write-Host "Installing ComfyUI Video Helper Suite..."
+    Invoke-External "git" @("clone", "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git", $videoHelperDirectory)
+  } else {
+    Write-Host "ComfyUI Video Helper Suite already exists."
+  }
+
+  $videoHelperRequirements = Join-Path $videoHelperDirectory "requirements.txt"
+  if (-not (Test-Path $videoHelperRequirements)) {
+    throw "ComfyUI Video Helper Suite requirements were not found at '$videoHelperRequirements'."
+  }
+  Write-Host "Installing video output node dependencies..."
+  Invoke-External $venvPython @("-m", "pip", "install", "-r", $videoHelperRequirements)
+
   Write-Host "Downloading $InterpolationEngine frame interpolation model..."
   & (Join-Path $PSScriptRoot "download-models.ps1") `
     -ComfyDirectory $ComfyDirectory `

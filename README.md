@@ -5,7 +5,8 @@ Make old videos gooder.
 
 Run `install.bat` to install local ComfyUI under `services\ComfyUI`. The installer
 requires Git and Python 3.10 or newer.
-It also installs the ComfyUI Frame Interpolation custom nodes for RIFE/FILM workflows.
+It also installs the ComfyUI Frame Interpolation custom nodes for RIFE/FILM workflows
+and ComfyUI Video Helper Suite with its dependencies for MP4 export.
 The initial install downloads RIFE 4.9 into
 `services\ComfyUI\models\frame_interpolation\`. Model files are ignored by Git.
 
