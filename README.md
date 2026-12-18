@@ -7,6 +7,9 @@ Run `install.bat` to install local ComfyUI under `services\ComfyUI`. The install
 requires Git and Python 3.11 or 3.12. If an existing ComfyUI
 virtual environment was created with a different Python version, the installer
 recreates it automatically.
+If an NVIDIA GPU is detected, the installer installs CUDA-enabled PyTorch so ComfyUI can
+use GPU acceleration; otherwise it installs CPU PyTorch and ComfyUI runs in CPU mode.
+To install CPU PyTorch even on an NVIDIA machine, run `install.bat -ForceCpu`.
 It also installs the ComfyUI Frame Interpolation custom nodes for RIFE/FILM workflows
 and Video Helper Suite for MP4 output, and downloads both RIFE 4.9 (`rife49.pth`)
 and FILM (`film_net_fp32.pt`) into
@@ -27,6 +30,8 @@ setup-models.bat
 ```
 
 After installation, run `start-local.bat` to start both ComfyUI and Gooderer locally.
+It detects whether CUDA is available and starts ComfyUI with `--cpu` when it is not.
+To force CPU mode, run `start-local.bat -Cpu`.
 Open `http://127.0.0.1:8765/` for Gooderer. ComfyUI runs at
 `http://127.0.0.1:8188/`.
 
