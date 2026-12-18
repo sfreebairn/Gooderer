@@ -14,11 +14,12 @@ Write-Host ""
 
 function Find-Python {
   $candidates = @(
-    @{ Command = "py"; Arguments = @("-3.11") },
-    @{ Command = "py"; Arguments = @("-3.12") },
-    @{ Command = "py"; Arguments = @("-3.10") },
     @{ Command = "python"; Arguments = @() },
-    @{ Command = "python3"; Arguments = @() }
+    @{ Command = "python3"; Arguments = @() },
+    @{ Command = (Join-Path $env:LocalAppData "Programs\Python\Python311\python.exe"); Arguments = @() },
+    @{ Command = (Join-Path $env:LocalAppData "Programs\Python\Python312\python.exe"); Arguments = @() },
+    @{ Command = (Join-Path $env:ProgramFiles "Python311\python.exe"); Arguments = @() },
+    @{ Command = (Join-Path $env:ProgramFiles "Python312\python.exe"); Arguments = @() }
   )
   foreach ($candidate in $candidates) {
     if (Get-Command $candidate.Command -ErrorAction SilentlyContinue) {
