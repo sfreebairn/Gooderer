@@ -240,7 +240,102 @@ h2 { margin: 0; font-size: 20px; }
   height: 42px;
 }
 
-.control-actions { align-self: end; }
+.control-actions { align-self: end; align-items: center; }
+
+@media (min-width: 901px) {
+  .control-actions { grid-column: span 2; }
+}
+
+.toggle-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.toggle-check:hover { border-color: #6d6254; }
+.toggle-check:has(input:checked) { border-color: rgba(227, 155, 43, 0.6); }
+
+.toggle-check input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1px solid #6d6254;
+  border-radius: 4px;
+  background: var(--panel-2);
+  display: grid;
+  place-content: center;
+  cursor: pointer;
+}
+
+.toggle-check input::before {
+  content: "";
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid var(--accent-ink);
+  border-bottom: 2px solid var(--accent-ink);
+  transform: rotate(-45deg) translate(1px, -1px) scale(0);
+}
+
+.toggle-check input:checked { background: var(--accent); border-color: var(--accent); }
+.toggle-check input:checked::before { transform: rotate(-45deg) translate(1px, -1px) scale(1); }
+.toggle-check input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.rendered-panel {
+  margin-top: 14px;
+  padding: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.rendered-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.rendered-title { min-width: 0; }
+.rendered-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.rendered-meta {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.rendered-video-wrap {
+  display: flex;
+  justify-content: center;
+  background: #0d0c0a;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+#rendered-video {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 70vh;
+  background: #000;
+  border-radius: 12px;
+}
 
 .status-row {
   min-height: 28px;
@@ -342,4 +437,6 @@ h2 { margin: 0; font-size: 20px; }
   .controls { grid-template-columns: 1fr; }
   .stage-title { font-size: 22px; }
   .log-head { align-items: flex-start; }
+  .rendered-head { align-items: flex-start; }
+  .control-actions .toggle-check { margin-right: auto; }
 }

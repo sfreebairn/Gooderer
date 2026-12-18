@@ -92,6 +92,10 @@
         <input id="filename" type="text" value="gooderer" maxlength="100" autocomplete="off">
       </label>
       <div class="control-actions">
+        <label class="toggle-check" for="play-after-render" title="When an export finishes, show the video in the player below and start playing it">
+          <input id="play-after-render" type="checkbox" checked>
+          <span>Play after render</span>
+        </label>
         <button type="button" id="preview-btn" class="btn" disabled>Preview</button>
         <button type="button" id="export-btn" class="btn primary" disabled>Export video</button>
       </div>
@@ -104,6 +108,22 @@
     <div class="bar" id="bar" hidden>
       <div id="bar-fill"></div>
     </div>
+
+    <section class="rendered-panel" id="rendered-panel" aria-label="Rendered video" hidden>
+      <div class="rendered-head">
+        <div class="rendered-title">
+          <h2>Rendered video</h2>
+          <p class="rendered-meta" id="rendered-meta"></p>
+        </div>
+        <div class="rendered-actions">
+          <button type="button" id="rendered-save-btn" class="btn small">Save copy</button>
+          <button type="button" id="rendered-close-btn" class="btn small ghost">Close</button>
+        </div>
+      </div>
+      <div class="rendered-video-wrap">
+        <video id="rendered-video" controls playsinline loop preload="metadata"></video>
+      </div>
+    </section>
 
     <section class="log-panel" id="log-panel" aria-label="Activity and error log">
       <div class="log-head">
