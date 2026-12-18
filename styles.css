@@ -73,10 +73,14 @@ h2 { margin: 0; font-size: 20px; }
 
 .stage-wrap { margin-bottom: 18px; }
 
+/* Size the preview frame so its shape matches the output, while keeping it
+   within the page width and at most 62% of the viewport height (vertical
+   mobile sizes get narrower instead of overflowing). */
 .stage {
   position: relative;
-  width: 100%;
-  aspect-ratio: 16 / 9;
+  --stage-ratio: 1.7778;
+  width: min(100%, calc(62vh * var(--stage-ratio)));
+  aspect-ratio: var(--stage-ratio);
   max-height: 62vh;
   margin: 0 auto;
   background: #111111;
@@ -222,6 +226,14 @@ h2 { margin: 0; font-size: 20px; }
   padding: 10px 12px;
   color: var(--ink);
 }
+
+.field-note {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.field-note:empty { display: none; }
 
 .field input[type="color"] {
   padding: 4px;

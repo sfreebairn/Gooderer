@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Gooderer</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23161513'/%3E%3Crect x='6' y='9' width='20' height='14' rx='2' fill='%23e39b2b'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/png" href="assets/gooderer-icon.png" />
+  <link rel="icon" href="assets/gooderer.ico" sizes="any" />
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -54,12 +55,14 @@
       <label class="field">
         <span>Frame size</span>
         <select id="size">
-          <option value="1280x720">1280 × 720</option>
-          <option value="1920x1080" selected>1920 × 1080</option>
-          <option value="1080x1920">1080 × 1920</option>
-          <option value="1080x1080">1080 × 1080</option>
+          <option value="1920x1080" selected>1920 × 1080 · Landscape 1080p · 16:9</option>
+          <option value="1280x720">1280 × 720 · Landscape 720p · 16:9</option>
+          <option value="1080x1920">1080 × 1920 · Mobile 1080p · 9:16</option>
+          <option value="720x1280">720 × 1280 · Mobile 720p · 9:16</option>
+          <option value="1080x1080">1080 × 1080 · Square</option>
           <option value="source">Match first image</option>
         </select>
+        <small class="field-note" id="size-note"></small>
       </label>
       <label class="field">
         <span>Frame interpolation</span>

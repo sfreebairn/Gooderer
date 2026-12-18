@@ -12,6 +12,7 @@ const summary = document.querySelector("#summary");
 const secondsInput = document.querySelector("#seconds");
 const fpsInput = document.querySelector("#fps");
 const sizeInput = document.querySelector("#size");
+const sizeNote = document.querySelector("#size-note");
 const fitInput = document.querySelector("#fit");
 const backgroundInput = document.querySelector("#background");
 const interpolationInput = document.querySelector("#interpolation");
@@ -74,6 +75,11 @@ fpsInput.addEventListener("change", updateSummary);
 sizeInput.addEventListener("change", () => {
   applyStageLook();
   updateSummary();
+  updateSizeNote();
+  const size = outputSize();
+  if (size.source === "first-image" || size.source === "fallback") {
+    logEvent("info", describeOutputSize(size));
+  }
 });
 fitInput.addEventListener("change", applyStageLook);
 backgroundInput.addEventListener("input", applyStageLook);
@@ -405,27 +411,57 @@ function selectedItem() {
   return items.find((item) => item.id === selectedId) || null;
 }
 
+const MIN_FRAME_SIDE = 64;
+const SOURCE_FALLBACK_SIZE = { width: 1280, height: 720 };
+
+// H.264 with yuv420p needs even dimensions; very small frames are also rejected
+// by some encoders, so keep each side at least 64 pixels.
+function evenSide(value) {
+  const rounded = Math.round(Number(value) || 0);
+  const bounded = Math.max(MIN_FRAME_SIDE, rounded);
+  return bounded % 2 === 0 ? bounded : bounded + 1;
+}
+
 function outputSize() {
   const choice = sizeInput.value;
   if (choice !== "source") {
     const [width, height] = choice.split("x").map(Number);
-    return { width, height };
+    return { width: evenSide(width), height: evenSide(height), source: "preset" };
   }
-  const first = items.find((item) => item.width && item.height);
-  if (!first) return { width: 1280, height: 720 };
-  const scale = Math.min(1, 1920 / Math.max(first.width, first.height));
+  const first = items[0];
+  if (!first || !first.width || !first.height) {
+    return { ...SOURCE_FALLBACK_SIZE, source: "fallback" };
+  }
   return {
-    width: even(first.width * scale),
-    height: even(first.height * scale),
+    width: evenSide(first.width),
+    height: evenSide(first.height),
+    source: "first-image",
+    originalWidth: first.width,
+    originalHeight: first.height,
+    firstName: first.name,
   };
 }
 
-function even(value) {
-  return Math.max(2, Math.round(value / 2) * 2);
+function describeOutputSize(size = outputSize()) {
+  if (size.source === "fallback") {
+    return `Match first image: no image loaded yet, previewing ${size.width}×${size.height}.`;
+  }
+  if (size.source === "first-image") {
+    const rounded = size.width !== size.originalWidth || size.height !== size.originalHeight;
+    return `Match first image (${size.firstName}): ${size.originalWidth}×${size.originalHeight}` +
+      (rounded ? ` → ${size.width}×${size.height} (rounded to even values for H.264).` : ".");
+  }
+  return "";
+}
+
+function updateSizeNote() {
+  if (!sizeNote) return;
+  sizeNote.textContent = describeOutputSize();
 }
 
 function applyStageLook() {
   const { width, height } = outputSize();
+  stage.style.setProperty("--stage-ratio", String(width / height));
   stage.style.aspectRatio = `${width} / ${height}`;
   stage.style.background = backgroundInput.value;
   preview.style.objectFit = fitInput.value === "cover" ? "cover" : "contain";
@@ -447,6 +483,7 @@ function updatePreview() {
 }
 
 function updateSummary() {
+  updateSizeNote();
   if (!items.length) {
     summary.textContent = "Add images to begin.";
     return;
@@ -536,17 +573,32 @@ function bitrateFor(width, height, fps) {
   return Math.round(Math.max(700_000, width * height * reference * (fps / 30)));
 }
 
-function codecCandidates(width, height) {
-  const pixels = width * height;
-  const level = pixels > 1280 * 720 ? "28" : "1f";
-  return [...new Set([
-    `avc1.6400${level}`,
-    `avc1.4d00${level}`,
-    `avc1.4200${level}`,
-    "avc1.640028",
-    "avc1.4d001f",
-    "avc1.42001f",
-  ])];
+// Minimum H.264 level for a frame size, based on macroblocks per frame and per
+// second (Annex A limits). Vertical 1080×1920 has the same pixel count as
+// 1920×1080, and "Match first image" can be larger than 1080p.
+const AVC_LEVELS = [
+  { idc: 0x1f, maxFrameMacroblocks: 3600, maxMacroblocksPerSecond: 108000 },
+  { idc: 0x20, maxFrameMacroblocks: 5120, maxMacroblocksPerSecond: 216000 },
+  { idc: 0x28, maxFrameMacroblocks: 8192, maxMacroblocksPerSecond: 245760 },
+  { idc: 0x2a, maxFrameMacroblocks: 8704, maxMacroblocksPerSecond: 522240 },
+  { idc: 0x32, maxFrameMacroblocks: 22080, maxMacroblocksPerSecond: 589824 },
+  { idc: 0x33, maxFrameMacroblocks: 36864, maxMacroblocksPerSecond: 983040 },
+  { idc: 0x34, maxFrameMacroblocks: 36864, maxMacroblocksPerSecond: 2073600 },
+  { idc: 0x3c, maxFrameMacroblocks: 139264, maxMacroblocksPerSecond: 4177920 },
+];
+
+function codecCandidates(width, height, fps = 30) {
+  const frameMacroblocks = Math.ceil(width / 16) * Math.ceil(height / 16);
+  const perSecond = frameMacroblocks * fps;
+  const startIndex = Math.max(0, AVC_LEVELS.findIndex((level) =>
+    frameMacroblocks <= level.maxFrameMacroblocks && perSecond <= level.maxMacroblocksPerSecond));
+  const levels = AVC_LEVELS.slice(startIndex).map((level) => level.idc.toString(16).padStart(2, "0"));
+  const candidates = [];
+  for (const level of levels) {
+    candidates.push(`avc1.6400${level}`, `avc1.4d00${level}`, `avc1.4200${level}`);
+  }
+  candidates.push("avc1.640028", "avc1.4d001f", "avc1.42001f");
+  return [...new Set(candidates)];
 }
 
 async function resolveConfig(width, height, fps) {
@@ -554,7 +606,7 @@ async function resolveConfig(width, height, fps) {
     throw new Error("This browser cannot encode video. Open Gooderer in Microsoft Edge or Chrome.");
   }
   const bitrate = bitrateFor(width, height, fps);
-  for (const codec of codecCandidates(width, height)) {
+  for (const codec of codecCandidates(width, height, fps)) {
     for (const hardwareAcceleration of ["prefer-hardware", "prefer-software"]) {
       const config = {
         codec,
@@ -655,6 +707,7 @@ async function exportVideo() {
     framesPerImage,
     width,
     height,
+    frameSize: describeOutputSize() || sizeInput.options[sizeInput.selectedIndex]?.textContent || sizeInput.value,
     fit: fitInput.value,
     saveDialog: pickerResult.handle ? "file chosen (file created now, written after export)" : "browser download",
     comfyAddress: interpolationMode === "browser" ? undefined : comfyAddressInput.value,
@@ -682,6 +735,7 @@ async function exportVideo() {
           height,
           fit: fitInput.value,
           background: backgroundInput.value,
+          onProgress: (fraction) => setProgress(fraction, 1),
         },
         (message) => setStatus(message),
       );

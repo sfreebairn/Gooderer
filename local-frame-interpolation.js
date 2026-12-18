@@ -65,10 +65,22 @@ export class LocalInterpolationProvider {
     this.log("info", "Built ComfyUI workflow.", { outputNodeId, workflow });
 
     onStatus(`Starting ${this.engine} interpolation…`);
+    const clientId = createClientId();
+    // Listen for live progress before submitting so no early events are missed.
+    const monitor = new ComfyProgressMonitor(this.address, clientId, workflow, this.log.bind(this));
+    await monitor.open();
+    try {
+      return await this.runWorkflow(workflow, outputNodeId, clientId, monitor, onStatus, options);
+    } finally {
+      monitor.close();
+    }
+  }
+
+  async runWorkflow(workflow, outputNodeId, clientId, monitor, onStatus, options) {
     const promptResponse = await this.request("/prompt", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: workflow }),
+      body: JSON.stringify({ prompt: workflow, client_id: clientId }),
     }, "submitting the workflow");
     const promptText = await promptResponse.text();
     if (!promptResponse.ok) {
@@ -92,9 +104,13 @@ export class LocalInterpolationProvider {
       this.log("error", "ComfyUI did not return a prompt ID.", { response: promptText });
       throw new Error("ComfyUI did not return a prompt ID.");
     }
-    this.log("info", `ComfyUI accepted the workflow. Prompt ID: ${promptId}`);
+    this.log("info", `ComfyUI accepted the workflow. Prompt ID: ${promptId}`, {
+      clientId,
+      liveProgress: monitor.connected ? "WebSocket connected" : "WebSocket unavailable; using /history and /queue polling",
+    });
+    monitor.setPromptId(promptId);
 
-    const output = await this.waitForOutput(promptId, outputNodeId, onStatus);
+    const output = await this.waitForOutput(promptId, outputNodeId, onStatus, monitor, options);
     onStatus("Downloading interpolated MP4…");
     const params = new URLSearchParams({
       filename: output.filename,
@@ -142,6 +158,81 @@ export class LocalInterpolationProvider {
     return new Blob([blob], { type: "video/mp4" });
   }
 
+  async describeQueueState(promptId, entry, monitor) {
+    const live = monitor ? monitor.snapshot() : {};
+    let queueState = null;
+    let queueCheckFailed = false;
+    let queueCheckError;
+    if (!entry) {
+      try {
+        const response = await fetch(`${this.address}/queue`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const queue = await response.json();
+        queueState = locatePromptInQueue(queue, promptId);
+      } catch (error) {
+        queueCheckFailed = true;
+        queueCheckError = error instanceof Error ? error.message : String(error);
+      }
+    }
+
+    const nodeName = live.nodeName || null;
+    const step = live.max > 0 ? ` (step ${live.value} of ${live.max})` : "";
+    const progress = live.max > 0 ? Math.min(1, live.value / live.max) : null;
+    const details = {
+      queue: entry ? "in history" : (queueState || (queueCheckFailed ? "unknown" : "not listed")),
+      node: live.nodeId ?? undefined,
+      nodeType: nodeName || undefined,
+      step: live.max > 0 ? `${live.value}/${live.max}` : undefined,
+      liveProgress: monitor?.connected ? "websocket" : "polling",
+    };
+
+    if (queueState === "pending" && !live.started) {
+      return {
+        key: "pending",
+        message: "Queued in ComfyUI (waiting for earlier job",
+        progress,
+        details,
+        queueCheckFailed,
+        queueCheckError,
+      };
+    }
+
+    const running = Boolean(entry) || queueState === "running" || live.started;
+    if (running) {
+      const what = nodeName || `${this.engine} workflow`;
+      return {
+        key: `running:${live.nodeId ?? ""}`,
+        message: nodeName
+          ? `ComfyUI running ${what} (${step ? step.slice(2, -1) + ", " : ""}`
+          : `ComfyUI is running the ${what} (`,
+        progress,
+        details,
+        queueCheckFailed,
+        queueCheckError,
+      };
+    }
+
+    if (queueState === "pending") {
+      return {
+        key: "pending",
+        message: "Queued in ComfyUI (waiting for earlier job",
+        progress,
+        details,
+        queueCheckFailed,
+        queueCheckError,
+      };
+    }
+
+    return {
+      key: queueCheckFailed ? "unknown" : "submitted",
+      message: "ComfyUI accepted the workflow and is preparing to run it (",
+      progress,
+      details,
+      queueCheckFailed,
+      queueCheckError,
+    };
+  }
+
   async uploadImage(image, index, total) {
     const form = new FormData();
     form.append("image", image, `gooderer-${index + 1}.png`);
@@ -164,8 +255,12 @@ export class LocalInterpolationProvider {
     return result.name;
   }
 
-  async waitForOutput(promptId, outputNodeId, onStatus) {
+  async waitForOutput(promptId, outputNodeId, onStatus, monitor = null, options = {}) {
     const started = Date.now();
+    const onProgress = typeof options.onProgress === "function" ? options.onProgress : null;
+    let lastLogged = "";
+    let lastLogAt = 0;
+    let lastQueueCheckFailed = false;
     for (let attempt = 0; attempt < 900; attempt += 1) {
       const response = await this.request(`/history/${promptId}`, undefined, "checking interpolation progress");
       if (!response.ok) {
@@ -207,13 +302,34 @@ export class LocalInterpolationProvider {
             ? `ComfyUI finished but produced ${produced} instead of an MP4. See the Log for details.`
             : "ComfyUI finished without an interpolated MP4. See the Log for details.");
         }
-        if (attempt % 15 === 0) {
-          this.log("info", `ComfyUI is still working (status: ${entry.status?.status_str || "running"}).`);
-        }
-      } else if (attempt % 15 === 0) {
-        this.log("info", "Waiting for ComfyUI to pick up the workflow…");
       }
-      if (attempt % 10 === 0) onStatus("Waiting for ComfyUI interpolation…");
+      if (monitor?.executionError) {
+        const details = formatExecutionError(monitor.executionError);
+        this.log("error", "ComfyUI reported an interpolation error (live event).", {
+          summary: details,
+          event: monitor.executionError,
+        });
+        throw new Error(details);
+      }
+
+      if (!entry || (entry.status?.completed !== true && entry.status?.status_str !== "error")) {
+        const state = await this.describeQueueState(promptId, entry, monitor);
+        if (state.queueCheckFailed && !lastQueueCheckFailed) {
+          this.log("warn", "Could not read the ComfyUI queue; continuing with /history checks.", state.queueCheckError);
+        }
+        lastQueueCheckFailed = state.queueCheckFailed;
+        const elapsed = Math.round((Date.now() - started) / 1000);
+        const separator = state.message.endsWith("(") || state.message.endsWith(", ") ? "" : ", ";
+        const message = `${state.message}${separator}${elapsed} s elapsed)`;
+        onStatus(message);
+        if (onProgress && state.progress != null) onProgress(state.progress);
+        // Log when the state changes, and otherwise at most every 15 seconds.
+        if (state.key !== lastLogged || Date.now() - lastLogAt >= 15000) {
+          this.log("info", `${message}…`, state.details);
+          lastLogged = state.key;
+          lastLogAt = Date.now();
+        }
+      }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
     this.log("error", "ComfyUI interpolation timed out after 15 minutes.", { promptId });
@@ -418,7 +534,207 @@ export function createInterpolationWorkflow(uploadedNames, { engine, multiplier,
       save_metadata: true,
       pingpong: false,
       save_output: true,
+      trim_to_audio: false,
     },
   };
   return { workflow, outputNodeId };
+}
+
+export function createClientId() {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+  } catch {
+    // Fall through to the manual generator.
+  }
+  const random = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0");
+  return `${random()}${random()}-${random()}-4${random().slice(1)}-${random()}-${random()}${random()}${random()}`;
+}
+
+export function comfyWebSocketUrl(address, clientId) {
+  const url = new URL(address);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.pathname = `${url.pathname.replace(/\/$/, "")}/ws`;
+  url.search = `?clientId=${encodeURIComponent(clientId)}`;
+  return url.toString();
+}
+
+export function locatePromptInQueue(queue, promptId) {
+  const has = (list) => Array.isArray(list) && list.some((item) => Array.isArray(item) && String(item[1]) === String(promptId));
+  if (has(queue?.queue_running)) return "running";
+  if (has(queue?.queue_pending)) return "pending";
+  return null;
+}
+
+export function formatExecutionError(data) {
+  const lines = ["ComfyUI reported an interpolation error."];
+  if (data?.node_id != null || data?.node_type) {
+    lines.push(`Node: ${data?.node_id ?? "?"} (${data?.node_type || "unknown type"})`);
+  }
+  if (data?.exception_type || data?.exception_message) {
+    lines.push(`${data?.exception_type || "Exception"}: ${String(data?.exception_message || "").trim()}`);
+  }
+  const traceback = Array.isArray(data?.traceback)
+    ? data.traceback.join("")
+    : (typeof data?.traceback === "string" ? data.traceback : "");
+  if (traceback.trim()) {
+    lines.push("Traceback:");
+    lines.push(traceback.trimEnd());
+  }
+  return lines.join("\n");
+}
+
+// Tracks live ComfyUI WebSocket events for one prompt. Polling /history and
+// /queue remains the source of truth; this only adds node names and step counts.
+class ComfyProgressMonitor {
+  constructor(address, clientId, workflow, log) {
+    this.address = address;
+    this.clientId = clientId;
+    this.workflow = workflow || {};
+    this.log = log;
+    this.socket = null;
+    this.connected = false;
+    this.promptId = null;
+    this.pendingEvents = [];
+    this.nodeId = null;
+    this.nodeName = null;
+    this.value = 0;
+    this.max = 0;
+    this.started = false;
+    this.executionError = null;
+    this.lastNodeLogged = null;
+  }
+
+  open(timeoutMs = 3000) {
+    if (typeof WebSocket !== "function") {
+      this.log("warn", "WebSocket is not available in this browser; using ComfyUI polling for progress.");
+      return Promise.resolve(false);
+    }
+    const url = comfyWebSocketUrl(this.address, this.clientId);
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(ok);
+      };
+      const timer = setTimeout(() => {
+        this.log("warn", "ComfyUI live progress connection timed out; using /history and /queue polling.", { url });
+        finish(false);
+      }, timeoutMs);
+      try {
+        this.socket = new WebSocket(url);
+      } catch (error) {
+        this.log("warn", "Could not open the ComfyUI live progress connection; using polling.", {
+          url,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        finish(false);
+        return;
+      }
+      this.socket.addEventListener("open", () => {
+        this.connected = true;
+        this.log("info", "Connected to ComfyUI live progress.", { url });
+        finish(true);
+      });
+      this.socket.addEventListener("message", (event) => this.handleMessage(event.data));
+      this.socket.addEventListener("error", () => {
+        if (!this.connected) {
+          this.log("warn", "ComfyUI live progress connection failed; using /history and /queue polling.", { url });
+        }
+        this.connected = false;
+        finish(false);
+      });
+      this.socket.addEventListener("close", () => {
+        if (this.connected) {
+          this.log("info", "ComfyUI live progress connection closed; continuing with /history and /queue polling.");
+        }
+        this.connected = false;
+        finish(false);
+      });
+    });
+  }
+
+  setPromptId(promptId) {
+    this.promptId = String(promptId);
+    const queued = this.pendingEvents;
+    this.pendingEvents = [];
+    queued.forEach((event) => this.handleEvent(event));
+  }
+
+  async handleMessage(data) {
+    if (typeof data !== "string") return; // Binary preview frames are ignored.
+    const message = safeJson(data);
+    if (!message || typeof message !== "object") return;
+    if (!this.promptId) {
+      this.pendingEvents.push(message);
+      return;
+    }
+    this.handleEvent(message);
+  }
+
+  handleEvent(message) {
+    const data = message.data || {};
+    const eventPrompt = data.prompt_id != null ? String(data.prompt_id) : null;
+    if (eventPrompt && eventPrompt !== this.promptId) return;
+
+    if (message.type === "executing") {
+      if (!eventPrompt) return;
+      this.started = true;
+      if (data.node == null) return; // Prompt finished executing.
+      this.setNode(String(data.node));
+      return;
+    }
+    if (message.type === "progress") {
+      this.started = true;
+      if (data.node != null && String(data.node) !== this.nodeId) this.setNode(String(data.node));
+      this.value = Number(data.value) || 0;
+      this.max = Number(data.max) || 0;
+      return;
+    }
+    if (message.type === "execution_error") {
+      if (!eventPrompt) return;
+      this.executionError = data;
+      return;
+    }
+    if (message.type === "execution_interrupted") {
+      if (!eventPrompt) return;
+      this.executionError = { ...data, exception_message: data.exception_message || "Execution was interrupted." };
+    }
+  }
+
+  setNode(nodeId) {
+    this.nodeId = nodeId;
+    this.nodeName = this.workflow[nodeId]?.class_type || `node ${nodeId}`;
+    this.value = 0;
+    this.max = 0;
+    if (this.lastNodeLogged !== nodeId) {
+      this.lastNodeLogged = nodeId;
+      this.log("info", `ComfyUI running ${this.nodeName}…`, { node: nodeId });
+    }
+  }
+
+  snapshot() {
+    return {
+      nodeId: this.nodeId,
+      nodeName: this.nodeName,
+      value: this.value,
+      max: this.max,
+      started: this.started,
+    };
+  }
+
+  close() {
+    const socket = this.socket;
+    this.socket = null;
+    this.connected = false;
+    if (!socket) return;
+    try {
+      socket.close();
+    } catch {
+      // Already closed.
+    }
+  }
 }
