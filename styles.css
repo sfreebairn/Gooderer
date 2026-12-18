@@ -211,9 +211,9 @@ h2 { margin: 0; font-size: 20px; }
   margin-top: 12px;
   padding: 14px;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 12px;
-  align-items: end;
+  align-items: start;
 }
 
 .field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
@@ -240,10 +240,13 @@ h2 { margin: 0; font-size: 20px; }
   height: 42px;
 }
 
-.control-actions { align-self: end; align-items: center; }
-
-@media (min-width: 901px) {
-  .control-actions { grid-column: span 2; }
+.control-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
 }
 
 .toggle-check {
