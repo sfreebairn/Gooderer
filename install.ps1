@@ -14,18 +14,19 @@ Write-Host ""
 
 function Find-Python {
   $candidates = @(
-    @{ Command = "py"; Arguments = "-3.12" },
-    @{ Command = "py"; Arguments = "-3.11" },
-    @{ Command = "py"; Arguments = "-3.10" },
-    @{ Command = "python"; Arguments = "" },
-    @{ Command = "python3"; Arguments = "" }
+    @{ Command = "py"; Arguments = @("-3.11") },
+    @{ Command = "py"; Arguments = @("-3.12") },
+    @{ Command = "py"; Arguments = @("-3.10") },
+    @{ Command = "python"; Arguments = @() },
+    @{ Command = "python3"; Arguments = @() }
   )
   foreach ($candidate in $candidates) {
     if (Get-Command $candidate.Command -ErrorAction SilentlyContinue) {
-      if ($candidate.Arguments) {
-        return "$($candidate.Command) $($candidate.Arguments)"
+      $probeArguments = $candidate.Arguments + @("--version")
+      & $candidate.Command @probeArguments 2>$null
+      if ($LASTEXITCODE -eq 0) {
+        return $candidate
       }
-      return $candidate.Command
     }
   }
   return $null
@@ -70,13 +71,13 @@ if (-not $SkipComfyUI) {
 
   $pythonCommand = Find-Python
   if (-not $pythonCommand) {
-    Write-Host "Installing Python 3.12..."
-    Invoke-External "winget" @("install", "--exact", "--id", "Python.Python.3.12", "--accept-package-agreements", "--accept-source-agreements")
+    Write-Host "Installing Python 3.11..."
+    Invoke-External "winget" @("install", "--exact", "--id", "Python.Python.3.11", "--accept-package-agreements", "--accept-source-agreements")
     Add-KnownCommandPaths
     $pythonCommand = Find-Python
   }
   if (-not $pythonCommand) {
-    throw "Python 3.12 was installed but is not available in PATH. Open a new terminal and run install.bat again."
+    throw "Python 3.11 was installed but is not available in PATH. Open a new terminal and run install.bat again."
   }
 
   $serviceParent = Split-Path -Parent $ComfyDirectory
@@ -92,9 +93,14 @@ if (-not $SkipComfyUI) {
   $venvDirectory = Join-Path $ComfyDirectory "venv"
   if (-not (Test-Path (Join-Path $venvDirectory "Scripts\python.exe"))) {
     Write-Host "Creating ComfyUI Python environment..."
-    $pythonParts = $pythonCommand.Split(" ", 2)
-    & $pythonParts[0] @($pythonParts[1], "-m", "venv", $venvDirectory)
-    if ($LASTEXITCODE -ne 0) { throw "Could not create the ComfyUI virtual environment." }
+    $venvArguments = $pythonCommand.Arguments + @("-m", "venv", $venvDirectory)
+    & $pythonCommand.Command @venvArguments
+    if ($LASTEXITCODE -ne 0) {
+      throw "Could not create the ComfyUI virtual environment. Python command: $($pythonCommand.Command) $($venvArguments -join ' '); exit code: $LASTEXITCODE"
+    }
+    if (-not (Test-Path (Join-Path $venvDirectory "Scripts\python.exe"))) {
+      throw "Python created no virtual environment at '$venvDirectory'."
+    }
   }
 
   $venvPython = Join-Path $venvDirectory "Scripts\python.exe"
