@@ -4,7 +4,8 @@ param(
   [ValidateSet("RIFE", "FILM")]
   [string]$InterpolationEngine = "RIFE",
   [switch]$DownloadFlux,
-  [switch]$DownloadSDXL
+  [switch]$DownloadSDXL,
+  [switch]$ForceCpu
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,7 +17,7 @@ function Get-PythonVersion {
   param([string]$Command, [string[]]$Arguments = @())
   try {
     $probeArguments = @($Arguments) + @("--version")
-    $probeOutput = & $Command @probeArguments 2>&1
+    $probeOutput = & $Command @probeArguments
     if ($LASTEXITCODE -ne 0) {
       return $null
     }
@@ -74,6 +75,67 @@ function Invoke-External {
   if ($LASTEXITCODE -ne 0) {
     throw "Command failed with exit code ${LASTEXITCODE}: $Command $($Arguments -join ' ')"
   }
+}
+
+function Test-NvidiaGpu {
+  # nvidia-smi first; fall back to the display adapter list from WMI/CIM.
+  $nvidiaSmiCandidates = @("nvidia-smi")
+  if ($env:SystemRoot) {
+    $nvidiaSmiCandidates += (Join-Path $env:SystemRoot "System32\nvidia-smi.exe")
+  }
+  if ($env:ProgramFiles) {
+    $nvidiaSmiCandidates += (Join-Path $env:ProgramFiles "NVIDIA Corporation\NVSMI\nvidia-smi.exe")
+  }
+  foreach ($candidate in $nvidiaSmiCandidates) {
+    try {
+      if ($candidate -ne "nvidia-smi" -and -not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+        continue
+      }
+      if ($candidate -eq "nvidia-smi" -and -not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) {
+        continue
+      }
+      $null = & $candidate -L
+      if ($LASTEXITCODE -eq 0) {
+        return $true
+      }
+    } catch {
+      # Try the next candidate.
+    }
+  }
+  try {
+    $adapters = @(Get-CimInstance -ClassName Win32_VideoController -ErrorAction Stop)
+    foreach ($adapter in $adapters) {
+      if ($adapter -and "$($adapter.Name)" -match "NVIDIA") {
+        return $true
+      }
+    }
+  } catch {
+    Write-Warning "Could not query display adapters: $($_.Exception.Message)"
+  }
+  return $false
+}
+
+function Test-CudaTorchInstalled {
+  param([string]$Python)
+  # True only when an importable torch was built with CUDA (torch.version.cuda is set).
+  try {
+    $null = & $Python -c "import torch; raise SystemExit(0 if getattr(torch.version, 'cuda', None) else 1)" 2>$null
+    return ($LASTEXITCODE -eq 0)
+  } catch {
+    return $false
+  }
+}
+
+$CudaTorchIndexUrl = "https://download.pytorch.org/whl/cu126"
+
+function Install-CudaTorch {
+  param([string]$Python, [switch]$ForceReinstall)
+  $torchArguments = @("-m", "pip", "install", "--upgrade")
+  if ($ForceReinstall) {
+    $torchArguments += "--force-reinstall"
+  }
+  $torchArguments += @("torch", "torchvision", "torchaudio", "--index-url", $CudaTorchIndexUrl)
+  Invoke-External $Python $torchArguments
 }
 
 function Add-KnownCommandPaths {
@@ -158,6 +220,25 @@ if (-not $SkipComfyUI) {
   $venvPython = Join-Path $venvDirectory "Scripts\python.exe"
   Write-Host "Installing ComfyUI dependencies..."
   Invoke-External $venvPython @("-m", "pip", "install", "--upgrade", "pip")
+
+  # Default PyPI ships CPU-only PyTorch on Windows, so install CUDA PyTorch first on
+  # NVIDIA machines. ComfyUI's requirements.txt lists torch/torchvision unpinned, so
+  # pip keeps the already installed CUDA wheels.
+  $wantCudaTorch = $false
+  if ($ForceCpu) {
+    Write-Host "-ForceCpu specified: installing CPU PyTorch. ComfyUI will run in CPU mode."
+  } elseif (Test-NvidiaGpu) {
+    $wantCudaTorch = $true
+    if (Test-CudaTorchInstalled -Python $venvPython) {
+      Write-Host "NVIDIA GPU detected and CUDA PyTorch is already installed."
+    } else {
+      Write-Host "NVIDIA GPU detected. Installing CUDA-enabled PyTorch from $CudaTorchIndexUrl (large download)..."
+      Install-CudaTorch -Python $venvPython -ForceReinstall
+    }
+  } else {
+    Write-Host "No NVIDIA GPU detected: installing CPU PyTorch. ComfyUI will run in CPU mode."
+  }
+
   Invoke-External $venvPython @("-m", "pip", "install", "-r", (Join-Path $ComfyDirectory "requirements.txt"))
 
   $customNodesDirectory = Join-Path $ComfyDirectory "custom_nodes"
@@ -188,6 +269,18 @@ if (-not $SkipComfyUI) {
   if (Test-Path $videoHelperRequirements) {
     Write-Host "Installing Video Helper Suite dependencies..."
     Invoke-External $venvPython @("-m", "pip", "install", "-r", $videoHelperRequirements)
+  }
+
+  if ($wantCudaTorch -and -not (Test-CudaTorchInstalled -Python $venvPython)) {
+    Write-Host "A dependency replaced CUDA PyTorch with a CPU-only build; reinstalling CUDA PyTorch..."
+    Install-CudaTorch -Python $venvPython -ForceReinstall
+  }
+  if ($wantCudaTorch) {
+    if (Test-CudaTorchInstalled -Python $venvPython) {
+      Write-Host "CUDA PyTorch is installed; ComfyUI will use GPU acceleration when the NVIDIA driver supports it."
+    } else {
+      Write-Warning "CUDA PyTorch could not be installed. ComfyUI will start in CPU mode."
+    }
   }
 
   Write-Host "Downloading RIFE 4.9 and FILM frame interpolation models..."

@@ -1,6 +1,7 @@
 param(
   [string]$ComfyDirectory = (Join-Path $PSScriptRoot "services\ComfyUI"),
-  [switch]$NoBrowser
+  [switch]$NoBrowser,
+  [switch]$Cpu
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,8 +15,29 @@ if (-not (Test-Path (Join-Path $ComfyDirectory "main.py"))) {
   throw "ComfyUI is missing from $ComfyDirectory."
 }
 
-Write-Host "Starting local ComfyUI..."
-$comfyArguments = "-NoExit", "-Command", "Set-Location '$ComfyDirectory'; & '$comfyPython' main.py --enable-cors-header '*'"
+function Test-CudaAvailable {
+  param([string]$Python)
+  # Returns $true only when the installed PyTorch can use a CUDA GPU.
+  try {
+    $null = & $Python -c "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)" 2>$null
+    return ($LASTEXITCODE -eq 0)
+  } catch {
+    return $false
+  }
+}
+
+$useCpu = $true
+if ($Cpu) {
+  Write-Host "-Cpu specified: starting local ComfyUI in CPU mode..."
+} elseif (Test-CudaAvailable -Python $comfyPython) {
+  $useCpu = $false
+  Write-Host "Starting local ComfyUI with CUDA GPU acceleration..."
+} else {
+  Write-Host "Starting local ComfyUI in CPU mode (no CUDA GPU available)..."
+}
+
+$mainArguments = if ($useCpu) { "main.py --cpu --enable-cors-header '*'" } else { "main.py --enable-cors-header '*'" }
+$comfyArguments = "-NoExit", "-Command", "Set-Location '$ComfyDirectory'; & '$comfyPython' $mainArguments"
 Start-Process -FilePath "powershell.exe" -ArgumentList $comfyArguments
 
 Write-Host "Starting Gooderer..."
