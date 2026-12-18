@@ -23,7 +23,7 @@ function Find-Python {
   foreach ($candidate in $candidates) {
     if (Get-Command $candidate.Command -ErrorAction SilentlyContinue) {
       $probeArguments = $candidate.Arguments + @("--version")
-      & $candidate.Command @probeArguments 2>$null
+      $probeOutput = & $candidate.Command @probeArguments 2>&1
       if ($LASTEXITCODE -eq 0) {
         return $candidate
       }
