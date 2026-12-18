@@ -1,5 +1,10 @@
 import { Muxer, ArrayBufferTarget } from "./vendor/mp4-muxer.mjs";
-import { LocalInterpolationProvider } from "./local-frame-interpolation.js";
+import {
+  DEFAULT_AI_MOTION_PROMPT,
+  LocalInterpolationProvider,
+  computeLtxvDimensions,
+  computeLtxvFrameCount,
+} from "./local-frame-interpolation.js";
 import {
   cleanupActive,
   describeCleanupReport,
@@ -46,6 +51,9 @@ const previewCanvas = document.querySelector("#preview-canvas");
 const autoAlignInput = document.querySelector("#auto-align");
 const matchBrightnessInput = document.querySelector("#match-brightness");
 const cleanupStrengthInput = document.querySelector("#cleanup-strength");
+const aiMotionGroup = document.querySelector("#ai-motion-group");
+const aiMotionPromptInput = document.querySelector("#ai-motion-prompt");
+const aiMotionStepsInput = document.querySelector("#ai-motion-steps");
 
 const items = [];
 let selectedId = null;
@@ -53,6 +61,7 @@ let previewTimer = null;
 let jobId = 0;
 let busy = false;
 let dragId = null;
+let activeProvider = null;
 
 const IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
 
@@ -790,6 +799,10 @@ function clearProgress() {
 function cancelExport() {
   logEvent("info", "Export canceled by the user.");
   jobId += 1;
+  if (activeProvider) {
+    activeProvider.interrupt();
+    activeProvider = null;
+  }
   busy = false;
   clearProgress();
   updateButtons();
@@ -1077,7 +1090,9 @@ async function exportVideo() {
   setStatus(interpolationMode === "browser" ? "Preparing encoder…" : "Preparing ComfyUI workflow…");
   const modeLabel = interpolationMode === "browser"
     ? "Browser (no interpolation)"
-    : `ComfyUI + ${interpolationMode === "rife" ? "RIFE" : "FILM"}`;
+    : interpolationMode === "ltxv"
+      ? "ComfyUI + LTX-Video (AI motion)"
+      : `ComfyUI + ${interpolationMode === "rife" ? "RIFE" : "FILM"}`;
   logEvent("info", `Export started: ${modeLabel}.`, {
     file: filename,
     images: items.length,
@@ -1096,6 +1111,120 @@ async function exportVideo() {
   let encoder = null;
   let saved = false;
   try {
+    if (interpolationMode === "ltxv") {
+      const aiOpts = aiMotionSettings();
+      const { width: genWidth, height: genHeight } = computeLtxvDimensions(width, height);
+      const framesPerPair = computeLtxvFrameCount(seconds, fps);
+      const config = await resolveConfig(genWidth, genHeight, fps);
+      if (currentJob !== jobId) return;
+
+      const provider = new LocalInterpolationProvider({
+        address: comfyAddressInput.value,
+        engine: "LTX-Video",
+        onLog: logEvent,
+      });
+      activeProvider = provider;
+      let comfyFiles = items.map((item) => item.file);
+      if (cleanupActive(cleanup)) {
+        setStatus("Cleaning up frames…");
+        const prepared = await cleanedFilesForComfy(width, height, cleanup);
+        if (currentJob !== jobId) return;
+        if (prepared) {
+          comfyFiles = prepared.files;
+          logCleanupSummary(prepared.cleaned, cleanup, "ComfyUI + LTX-Video");
+        }
+      }
+
+      const generated = await provider.generateAiMotionFrames(
+        comfyFiles,
+        {
+          seconds,
+          frameRate: fps,
+          width,
+          height,
+          fit: fitInput.value,
+          background: backgroundInput.value,
+          prompt: aiOpts.prompt,
+          steps: aiOpts.steps,
+          isCanceled: () => currentJob !== jobId,
+          onProgress: (fraction) => setProgress(fraction * 0.9, 1),
+        },
+        (message) => setStatus(message),
+      );
+      activeProvider = null;
+      if (currentJob !== jobId) {
+        logEvent("warn", "Export was canceled; the AI motion video was not saved.");
+        return;
+      }
+
+      setStatus(`Encoding ${generated.frames.length} AI motion frames into MP4…`);
+      const muxer = new Muxer({
+        target: new ArrayBufferTarget(),
+        video: { codec: "avc", width: generated.width, height: generated.height },
+        fastStart: "in-memory",
+        firstTimestampBehavior: "offset",
+      });
+      let encodeError = null;
+      encoder = new VideoEncoder({
+        output: (chunk, meta) => {
+          if (currentJob !== jobId) return;
+          muxer.addVideoChunk(chunk, meta);
+        },
+        error: (error) => {
+          if (currentJob === jobId) encodeError = error;
+        },
+      });
+      encoder.configure(config);
+
+      const { canvas, ctx } = makeCanvas(generated.width, generated.height);
+      const frameDuration = Math.round(1_000_000 / fps);
+      for (let i = 0; i < generated.frames.length; i += 1) {
+        if (currentJob !== jobId) return;
+        const bitmap = await createImageBitmap(generated.frames[i]);
+        if (currentJob !== jobId) {
+          bitmap.close();
+          return;
+        }
+        ctx.drawImage(bitmap, 0, 0, generated.width, generated.height);
+        bitmap.close();
+        const frame = new VideoFrame(canvas, { timestamp: i * frameDuration, duration: frameDuration });
+        encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
+        frame.close();
+        if (i % 5 === 0 || i === generated.frames.length - 1) {
+          setProgress(0.9 + ((i + 1) / generated.frames.length) * 0.1, 1);
+        }
+        await waitForCapacity(encoder, currentJob);
+        if (encodeError) throw encodeError;
+      }
+      await encoder.flush();
+      if (currentJob !== jobId) return;
+      if (encodeError) throw encodeError;
+      muxer.finalize();
+
+      const blob = new Blob([muxer.target.buffer], { type: "video/mp4" });
+      if (pickerResult.handle) {
+        await saveBlobToHandle(blob, pickerResult.handle);
+      } else {
+        downloadBlob(blob, filename);
+      }
+      setProgress(1, 1);
+      setStatus(`Saved ${filename} · ${formatBytes(blob.size)}`);
+      saved = true;
+      logEvent("info", `Export finished: saved ${filename} (${formatBytes(blob.size)}, ${blob.size} bytes).`, {
+        generationSize: `${generated.width}x${generated.height}`,
+        framesPerPair,
+        totalFrames: generated.frames.length,
+        steps: aiOpts.steps,
+      });
+      showRenderedVideo(blob, {
+        filename,
+        mode: "ComfyUI + LTX-Video",
+        width: generated.width,
+        height: generated.height,
+      });
+      return;
+    }
+
     if (interpolationMode !== "browser") {
       const engine = interpolationMode === "rife" ? "RIFE" : "FILM";
       const provider = new LocalInterpolationProvider({
@@ -1103,6 +1232,7 @@ async function exportVideo() {
         engine,
         onLog: logEvent,
       });
+      activeProvider = provider;
       let comfyFiles = items.map((item) => item.file);
       if (cleanupActive(cleanup)) {
         setStatus("Cleaning up frames…");
@@ -1246,6 +1376,7 @@ async function exportVideo() {
       logEvent("warn", `Export was canceled. The file chosen in the Save dialog (${filename}) was left empty or unchanged. Delete it or export again to overwrite it.`);
     }
     if (currentJob === jobId) {
+      activeProvider = null;
       busy = false;
       clearProgress();
       updateButtons();
@@ -1315,6 +1446,46 @@ function downloadBlob(blob, filename) {
 
 loadPlayAfterRenderPreference();
 loadCleanupPreferences();
+
+// ---- AI motion settings (LTX-Video FLF2V) -----------------------------------
+
+const AI_MOTION_PROMPT_KEY = "gooderer.aiMotionPrompt";
+const AI_MOTION_STEPS_KEY = "gooderer.aiMotionSteps";
+
+function loadAiMotionPreferences() {
+  const storedPrompt = readStored(AI_MOTION_PROMPT_KEY);
+  if (aiMotionPromptInput && storedPrompt !== null) {
+    aiMotionPromptInput.value = storedPrompt;
+  }
+  const storedSteps = readStored(AI_MOTION_STEPS_KEY);
+  if (aiMotionStepsInput && (storedSteps === "8" || storedSteps === "16")) {
+    aiMotionStepsInput.value = storedSteps;
+  }
+}
+
+function updateAiMotionVisibility() {
+  if (!aiMotionGroup) return;
+  aiMotionGroup.hidden = interpolationInput.value !== "ltxv";
+}
+
+function aiMotionSettings() {
+  const rawPrompt = aiMotionPromptInput ? aiMotionPromptInput.value.trim() : "";
+  const steps = aiMotionStepsInput && aiMotionStepsInput.value === "16" ? 16 : 8;
+  return {
+    prompt: rawPrompt || DEFAULT_AI_MOTION_PROMPT,
+    steps,
+  };
+}
+
+interpolationInput.addEventListener("change", updateAiMotionVisibility);
+aiMotionPromptInput?.addEventListener("input", () => {
+  writeStored(AI_MOTION_PROMPT_KEY, aiMotionPromptInput.value);
+});
+aiMotionStepsInput?.addEventListener("change", () => {
+  writeStored(AI_MOTION_STEPS_KEY, aiMotionStepsInput.value === "16" ? "16" : "8");
+});
+loadAiMotionPreferences();
+updateAiMotionVisibility();
 updateSummary();
 applyStageLook();
 updateButtons();

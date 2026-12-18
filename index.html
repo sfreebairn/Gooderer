@@ -71,6 +71,7 @@
           <option value="browser" selected>Browser (no interpolation)</option>
           <option value="rife">ComfyUI + RIFE</option>
           <option value="film">ComfyUI + FILM</option>
+          <option value="ltxv">ComfyUI + LTX-Video (AI motion)</option>
         </select>
       </label>
       <label class="field">
@@ -112,6 +113,25 @@
               <option value="off" selected>Off</option>
               <option value="light">Light</option>
               <option value="medium">Medium</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="ai-motion-group" id="ai-motion-group" role="group" aria-labelledby="ai-motion-title" hidden>
+        <div class="cleanup-head">
+          <span class="cleanup-title" id="ai-motion-title">AI motion (LTX-Video 2B Distilled)</span>
+          <small class="cleanup-note">Generates intermediate motion between each pair of frames locally on your GPU.</small>
+        </div>
+        <div class="ai-motion-controls">
+          <label class="field ai-motion-prompt-field">
+            <span>Motion prompt (optional)</span>
+            <input id="ai-motion-prompt" type="text" placeholder="smooth natural continuous motion, steady camera, consistent lighting" maxlength="400" autocomplete="off">
+          </label>
+          <label class="field ai-motion-steps-field">
+            <span>Quality</span>
+            <select id="ai-motion-steps">
+              <option value="8" selected>Fast (8 steps)</option>
+              <option value="16">Higher quality (16 steps)</option>
             </select>
           </label>
         </div>
