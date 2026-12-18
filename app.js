@@ -1,0 +1,643 @@
+import { Muxer, ArrayBufferTarget } from "./vendor/mp4-muxer.mjs";
+
+const addBtn = document.querySelector("#add-btn");
+const fileInput = document.querySelector("#file-input");
+const dropZone = document.querySelector("#drop-zone");
+const stage = document.querySelector("#stage");
+const preview = document.querySelector("#preview");
+const stageEmpty = document.querySelector("#stage-empty");
+const strip = document.querySelector("#strip");
+const summary = document.querySelector("#summary");
+const secondsInput = document.querySelector("#seconds");
+const fpsInput = document.querySelector("#fps");
+const sizeInput = document.querySelector("#size");
+const fitInput = document.querySelector("#fit");
+const backgroundInput = document.querySelector("#background");
+const filenameInput = document.querySelector("#filename");
+const previewBtn = document.querySelector("#preview-btn");
+const exportBtn = document.querySelector("#export-btn");
+const cancelBtn = document.querySelector("#cancel-btn");
+const statusEl = document.querySelector("#status");
+const bar = document.querySelector("#bar");
+const barFill = document.querySelector("#bar-fill");
+
+const items = [];
+let selectedId = null;
+let previewTimer = null;
+let jobId = 0;
+let busy = false;
+let dragId = null;
+
+const IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
+
+addBtn.addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => {
+  addFiles(fileInput.files);
+  fileInput.value = "";
+});
+
+["dragenter", "dragover"].forEach((type) => {
+  window.addEventListener(type, (event) => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    stage.classList.add("dragover");
+  });
+});
+
+window.addEventListener("dragleave", (event) => {
+  if (event.target === document.documentElement || event.target === document.body) {
+    stage.classList.remove("dragover");
+  }
+});
+
+window.addEventListener("drop", (event) => {
+  stage.classList.remove("dragover");
+  if (!isFileDrag(event)) return;
+  event.preventDefault();
+  addFiles(event.dataTransfer.files);
+});
+
+secondsInput.addEventListener("input", () => {
+  stopPreview();
+  updateSummary();
+});
+fpsInput.addEventListener("change", updateSummary);
+sizeInput.addEventListener("change", () => {
+  applyStageLook();
+  updateSummary();
+});
+fitInput.addEventListener("change", applyStageLook);
+backgroundInput.addEventListener("input", applyStageLook);
+previewBtn.addEventListener("click", togglePreview);
+exportBtn.addEventListener("click", exportVideo);
+cancelBtn.addEventListener("click", cancelExport);
+
+function isFileDrag(event) {
+  return [...(event.dataTransfer?.types || [])].includes("Files");
+}
+
+function isImage(file) {
+  return file.type.startsWith("image/") || IMAGE_EXT.test(file.name);
+}
+
+function setStatus(text) {
+  statusEl.textContent = text;
+}
+
+function clampSeconds() {
+  const value = Number(secondsInput.value);
+  if (!Number.isFinite(value)) return 2;
+  return Math.min(60, Math.max(0.1, value));
+}
+
+async function addFiles(fileList) {
+  stopPreview();
+  const incoming = [...fileList].filter(isImage);
+  if (!incoming.length) {
+    setStatus("Choose PNG, JPEG, WebP, GIF, or BMP images.");
+    return;
+  }
+
+  const skipped = [];
+  setStatus("Reading images…");
+  for (const file of incoming) {
+    const url = URL.createObjectURL(file);
+    try {
+      const bitmap = await createImageBitmap(file);
+      const item = {
+        id: crypto.randomUUID(),
+        file,
+        url,
+        name: file.name,
+        width: bitmap.width,
+        height: bitmap.height,
+      };
+      bitmap.close();
+      items.push(item);
+      if (!selectedId) selectedId = item.id;
+      renderStrip();
+      updatePreview();
+      updateSummary();
+    } catch {
+      URL.revokeObjectURL(url);
+      skipped.push(file.name);
+    }
+  }
+
+  if (skipped.length) {
+    setStatus(`Skipped ${skipped.length} file${skipped.length === 1 ? "" : "s"} that the browser could not read.`);
+  } else {
+    setStatus("");
+  }
+  updateButtons();
+}
+
+function renderStrip() {
+  strip.replaceChildren();
+  items.forEach((item, index) => {
+    const li = document.createElement("li");
+    li.className = "frame";
+    li.draggable = true;
+    if (item.id === selectedId) li.classList.add("selected");
+    li.dataset.id = item.id;
+
+    const badge = document.createElement("span");
+    badge.className = "index-badge";
+    badge.textContent = String(index + 1).padStart(2, "0");
+
+    const img = document.createElement("img");
+    img.className = "thumb";
+    img.src = item.url;
+    img.alt = "";
+
+    const meta = document.createElement("div");
+    meta.className = "frame-meta";
+    const name = document.createElement("p");
+    name.className = "frame-name";
+    name.textContent = item.name;
+    name.title = item.name;
+
+    const tools = document.createElement("div");
+    tools.className = "frame-tools";
+    tools.append(
+      iconButton("←", "Move earlier", () => moveItem(item.id, -1)),
+      iconButton("→", "Move later", () => moveItem(item.id, 1)),
+      iconButton("×", "Remove", () => removeItem(item.id), "danger"),
+    );
+    meta.append(name, tools);
+    li.append(badge, img, meta);
+
+    li.addEventListener("click", (event) => {
+      if (event.target.closest("button")) return;
+      stopPreview();
+      selectedId = item.id;
+      renderStrip();
+      updatePreview();
+    });
+
+    li.addEventListener("dragstart", (event) => {
+      dragId = item.id;
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", item.id);
+    });
+    li.addEventListener("dragover", (event) => {
+      if (!dragId) return;
+      event.preventDefault();
+      const before = event.clientX < li.getBoundingClientRect().left + li.getBoundingClientRect().width / 2;
+      li.classList.toggle("insert-before", before);
+      li.classList.toggle("insert-after", !before);
+    });
+    li.addEventListener("dragleave", () => {
+      li.classList.remove("insert-before", "insert-after");
+    });
+    li.addEventListener("drop", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const before = event.clientX < li.getBoundingClientRect().left + li.getBoundingClientRect().width / 2;
+      reorder(dragId, item.id, before);
+      dragId = null;
+    });
+    li.addEventListener("dragend", () => {
+      dragId = null;
+      li.classList.remove("insert-before", "insert-after");
+    });
+
+    strip.append(li);
+  });
+}
+
+function iconButton(label, title, onClick, extraClass) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = extraClass ? `icon-btn ${extraClass}` : "icon-btn";
+  button.textContent = label;
+  button.title = title;
+  button.setAttribute("aria-label", title);
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    onClick();
+  });
+  return button;
+}
+
+function moveItem(id, direction) {
+  stopPreview();
+  const index = items.findIndex((item) => item.id === id);
+  const next = index + direction;
+  if (index < 0 || next < 0 || next >= items.length) return;
+  const [item] = items.splice(index, 1);
+  items.splice(next, 0, item);
+  renderStrip();
+  updateSummary();
+}
+
+function removeItem(id) {
+  stopPreview();
+  const index = items.findIndex((item) => item.id === id);
+  if (index < 0) return;
+  const [item] = items.splice(index, 1);
+  URL.revokeObjectURL(item.url);
+  if (selectedId === id) selectedId = items[index]?.id || items[index - 1]?.id || null;
+  renderStrip();
+  updatePreview();
+  updateSummary();
+  updateButtons();
+}
+
+function reorder(fromId, toId, before) {
+  stopPreview();
+  const from = items.findIndex((item) => item.id === fromId);
+  if (from < 0 || fromId === toId) {
+    renderStrip();
+    return;
+  }
+  const [item] = items.splice(from, 1);
+  let to = items.findIndex((entry) => entry.id === toId);
+  if (!before) to += 1;
+  items.splice(to, 0, item);
+  selectedId = item.id;
+  renderStrip();
+  updatePreview();
+}
+
+function selectedItem() {
+  return items.find((item) => item.id === selectedId) || null;
+}
+
+function outputSize() {
+  const choice = sizeInput.value;
+  if (choice !== "source") {
+    const [width, height] = choice.split("x").map(Number);
+    return { width, height };
+  }
+  const first = items.find((item) => item.width && item.height);
+  if (!first) return { width: 1280, height: 720 };
+  const scale = Math.min(1, 1920 / Math.max(first.width, first.height));
+  return {
+    width: even(first.width * scale),
+    height: even(first.height * scale),
+  };
+}
+
+function even(value) {
+  return Math.max(2, Math.round(value / 2) * 2);
+}
+
+function applyStageLook() {
+  const { width, height } = outputSize();
+  stage.style.aspectRatio = `${width} / ${height}`;
+  stage.style.background = backgroundInput.value;
+  preview.style.objectFit = fitInput.value === "cover" ? "cover" : "contain";
+}
+
+function updatePreview() {
+  const item = selectedItem();
+  applyStageLook();
+  if (!item) {
+    preview.hidden = true;
+    preview.removeAttribute("src");
+    stageEmpty.hidden = false;
+    return;
+  }
+  stageEmpty.hidden = true;
+  preview.hidden = false;
+  preview.src = item.url;
+  preview.alt = item.name;
+}
+
+function updateSummary() {
+  if (!items.length) {
+    summary.textContent = "Add images to begin.";
+    return;
+  }
+  const seconds = clampSeconds();
+  const total = items.length * seconds;
+  const { width, height } = outputSize();
+  summary.textContent = `${items.length} image${items.length === 1 ? "" : "s"} · ${formatSeconds(total)} · ${width}×${height}`;
+}
+
+function formatSeconds(total) {
+  if (total < 60) return `${trimNumber(total)} sec`;
+  const minutes = Math.floor(total / 60);
+  const seconds = Math.round(total % 60);
+  return `${minutes} min ${seconds} sec`;
+}
+
+function trimNumber(value) {
+  return Number(value.toFixed(1)).toString();
+}
+
+function updateButtons() {
+  const empty = items.length === 0;
+  previewBtn.disabled = empty || busy;
+  exportBtn.disabled = empty || busy;
+  addBtn.disabled = busy;
+  previewBtn.textContent = previewTimer ? "Stop" : "Preview";
+}
+
+function stopPreview() {
+  if (previewTimer) {
+    clearTimeout(previewTimer);
+    previewTimer = null;
+    updateButtons();
+  }
+}
+
+function togglePreview() {
+  if (previewTimer) {
+    stopPreview();
+    return;
+  }
+  if (!items.length) return;
+  let index = Math.max(0, items.findIndex((item) => item.id === selectedId));
+  const show = () => {
+    selectedId = items[index].id;
+    markSelected();
+    updatePreview();
+    index = (index + 1) % items.length;
+    previewTimer = setTimeout(show, clampSeconds() * 1000);
+    updateButtons();
+  };
+  show();
+}
+
+function markSelected() {
+  strip.querySelectorAll(".frame").forEach((frame) => {
+    frame.classList.toggle("selected", frame.dataset.id === selectedId);
+  });
+  strip.querySelector(".frame.selected")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function setProgress(done, total) {
+  const pct = total === 0 ? 0 : Math.round((done / total) * 100);
+  bar.hidden = false;
+  barFill.style.width = `${pct}%`;
+  cancelBtn.hidden = false;
+}
+
+function clearProgress() {
+  bar.hidden = true;
+  barFill.style.width = "0%";
+  cancelBtn.hidden = true;
+}
+
+function cancelExport() {
+  jobId += 1;
+  busy = false;
+  clearProgress();
+  updateButtons();
+  setStatus("Export cancelled.");
+}
+
+function bitrateFor(width, height, fps) {
+  const reference = 5_000_000 / (1920 * 1080);
+  return Math.round(Math.max(700_000, width * height * reference * (fps / 30)));
+}
+
+function codecCandidates(width, height) {
+  const pixels = width * height;
+  const level = pixels > 1280 * 720 ? "28" : "1f";
+  return [...new Set([
+    `avc1.6400${level}`,
+    `avc1.4d00${level}`,
+    `avc1.4200${level}`,
+    "avc1.640028",
+    "avc1.4d001f",
+    "avc1.42001f",
+  ])];
+}
+
+async function resolveConfig(width, height, fps) {
+  if (!("VideoEncoder" in window)) {
+    throw new Error("This browser cannot encode video. Open Gooderer in Microsoft Edge or Chrome.");
+  }
+  const bitrate = bitrateFor(width, height, fps);
+  for (const codec of codecCandidates(width, height)) {
+    for (const hardwareAcceleration of ["prefer-hardware", "prefer-software"]) {
+      const config = {
+        codec,
+        width,
+        height,
+        bitrate,
+        framerate: fps,
+        hardwareAcceleration,
+        latencyMode: "quality",
+        avc: { format: "avc" },
+      };
+      try {
+        const result = await VideoEncoder.isConfigSupported(config);
+        if (result.supported) return config;
+      } catch {
+        // Try the next encoder option.
+      }
+    }
+  }
+  throw new Error("Could not find a supported H.264 encoder for this frame size.");
+}
+
+function makeCanvas(width, height) {
+  if (typeof OffscreenCanvas !== "undefined") {
+    const canvas = new OffscreenCanvas(width, height);
+    const ctx = canvas.getContext("2d", { alpha: false }) || canvas.getContext("2d");
+    if (ctx) return { canvas, ctx };
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  return { canvas, ctx: canvas.getContext("2d", { alpha: false }) || canvas.getContext("2d") };
+}
+
+function drawStill(ctx, bitmap, width, height) {
+  ctx.fillStyle = backgroundInput.value;
+  ctx.fillRect(0, 0, width, height);
+  const scale = fitInput.value === "cover"
+    ? Math.max(width / bitmap.width, height / bitmap.height)
+    : Math.min(width / bitmap.width, height / bitmap.height);
+  const dw = bitmap.width * scale;
+  const dh = bitmap.height * scale;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(bitmap, (width - dw) / 2, (height - dh) / 2, dw, dh);
+}
+
+async function waitForCapacity(encoder, currentJob) {
+  while (encoder.encodeQueueSize > 4) {
+    if (currentJob !== jobId) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function exportVideo() {
+  if (!items.length || busy) return;
+  const enteredFilename = window.prompt(
+    "Name this video",
+    filenameInput.value.trim() || "gooderer",
+  );
+  if (enteredFilename === null) return;
+
+  filenameInput.value = enteredFilename;
+  const filename = normalizeFilename(filenameInput.value);
+  const pickerResult = await pickDownloadLocation(filename);
+  if (pickerResult.canceled) return;
+
+  stopPreview();
+  const seconds = clampSeconds();
+  secondsInput.value = String(seconds);
+  const fps = Number(fpsInput.value);
+  const framesPerImage = Math.max(1, Math.round(seconds * fps));
+  const { width, height } = outputSize();
+  const currentJob = ++jobId;
+  busy = true;
+  updateButtons();
+  setProgress(0, items.length * framesPerImage);
+  setStatus("Preparing encoder…");
+
+  let encoder = null;
+  try {
+    const config = await resolveConfig(width, height, fps);
+    if (currentJob !== jobId) return;
+
+    const muxer = new Muxer({
+      target: new ArrayBufferTarget(),
+      video: { codec: "avc", width, height },
+      fastStart: "in-memory",
+      firstTimestampBehavior: "offset",
+    });
+
+    let encodeError = null;
+    encoder = new VideoEncoder({
+      output: (chunk, meta) => {
+        if (currentJob !== jobId) return;
+        muxer.addVideoChunk(chunk, meta);
+      },
+      error: (error) => {
+        if (currentJob === jobId) encodeError = error;
+      },
+    });
+    encoder.configure(config);
+
+    const { canvas, ctx } = makeCanvas(width, height);
+    const frameDuration = Math.round(1_000_000 / fps);
+    let frameIndex = 0;
+    const totalFrames = items.length * framesPerImage;
+
+    for (let imageIndex = 0; imageIndex < items.length; imageIndex += 1) {
+      if (currentJob !== jobId) return;
+      const item = items[imageIndex];
+      setStatus(`Encoding ${imageIndex + 1} of ${items.length}…`);
+      const bitmap = await createImageBitmap(item.file);
+      if (currentJob !== jobId) {
+        bitmap.close();
+        return;
+      }
+      drawStill(ctx, bitmap, width, height);
+      bitmap.close();
+
+      for (let copy = 0; copy < framesPerImage; copy += 1) {
+        if (currentJob !== jobId) return;
+        const timestamp = frameIndex * frameDuration;
+        const frame = new VideoFrame(canvas, { timestamp, duration: frameDuration });
+        encoder.encode(frame, { keyFrame: frameIndex % (fps * 2) === 0 });
+        frame.close();
+        frameIndex += 1;
+        if (frameIndex % 5 === 0 || frameIndex === totalFrames) setProgress(frameIndex, totalFrames);
+        await waitForCapacity(encoder, currentJob);
+        if (encodeError) throw encodeError;
+      }
+    }
+
+    await encoder.flush();
+    if (currentJob !== jobId) return;
+    if (encodeError) throw encodeError;
+    muxer.finalize();
+    const blob = new Blob([muxer.target.buffer], { type: "video/mp4" });
+    if (pickerResult.handle) {
+      await saveBlobToHandle(blob, pickerResult.handle);
+    } else {
+      downloadBlob(blob, filename);
+    }
+    setStatus(`Saved ${filename} · ${formatBytes(blob.size)}`);
+  } catch (error) {
+    if (currentJob === jobId) {
+      setStatus(error instanceof Error ? error.message : "Export failed.");
+    }
+  } finally {
+    try {
+      if (encoder && encoder.state !== "closed") encoder.close();
+    } catch {
+      // The encoder can already be closed after cancel.
+    }
+    if (currentJob === jobId) {
+      busy = false;
+      clearProgress();
+      updateButtons();
+    }
+  }
+}
+
+function normalizeFilename(value) {
+  let name = String(value || "")
+    .trim()
+    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-")
+    .replace(/[. ]+$/g, "")
+    .replace(/\.mp4$/i, "");
+  name = name.trim();
+  return `${name || "gooderer"}.mp4`;
+}
+
+async function pickDownloadLocation(filename) {
+  if (typeof window.showSaveFilePicker !== "function") {
+    return { handle: null, canceled: false };
+  }
+
+  try {
+    const handle = await window.showSaveFilePicker({
+      suggestedName: filename,
+      types: [{
+        description: "MP4 video",
+        accept: { "video/mp4": [".mp4"] },
+      }],
+    });
+    return { handle, canceled: false };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      return { handle: null, canceled: true };
+    }
+    throw error;
+  }
+}
+
+async function saveBlobToHandle(blob, handle) {
+  const writable = await handle.createWritable();
+  try {
+    await writable.write(blob);
+    await writable.close();
+  } catch (error) {
+    try {
+      await writable.abort();
+    } catch {
+      // Preserve the original save error.
+    }
+    throw error;
+  }
+}
+
+function downloadBlob(blob, filename) {
+  const link = document.createElement("a");
+  const url = URL.createObjectURL(blob);
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 15000);
+}
+
+updateSummary();
+applyStageLook();
+updateButtons();

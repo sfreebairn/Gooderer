@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gooderer</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23161513'/%3E%3Crect x='6' y='9' width='20' height='14' rx='2' fill='%23e39b2b'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <p class="eyebrow">Still images to video</p>
+        <h1>Gooderer</h1>
+      </div>
+      <div class="top-actions">
+        <button type="button" id="add-btn" class="btn">Add images</button>
+        <input id="file-input" type="file" accept="image/*" multiple hidden>
+      </div>
+    </header>
+
+    <section class="stage-wrap" id="drop-zone">
+      <div class="stage" id="stage">
+        <img id="preview" alt="" hidden>
+        <div class="stage-empty" id="stage-empty">
+          <p class="stage-title">Drop images here</p>
+          <p class="stage-copy">PNG, JPEG, WebP, GIF, or BMP. They stay on this computer.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="strip-wrap" aria-label="Image order">
+      <div class="strip-head">
+        <h2>Order</h2>
+        <p id="summary">Add images to begin.</p>
+      </div>
+      <ol class="strip" id="strip"></ol>
+    </section>
+
+    <section class="controls" aria-label="Video settings">
+      <label class="field">
+        <span>Seconds each</span>
+        <input id="seconds" type="number" min="0.1" max="60" step="0.1" value="2">
+      </label>
+      <label class="field">
+        <span>Frame rate</span>
+        <select id="fps">
+          <option value="12">12 fps</option>
+          <option value="24">24 fps</option>
+          <option value="30" selected>30 fps</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Frame size</span>
+        <select id="size">
+          <option value="1280x720">1280 × 720</option>
+          <option value="1920x1080" selected>1920 × 1080</option>
+          <option value="1080x1920">1080 × 1920</option>
+          <option value="1080x1080">1080 × 1080</option>
+          <option value="source">Match first image</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Fit</span>
+        <select id="fit">
+          <option value="contain" selected>Entire image</option>
+          <option value="cover">Fill frame</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Background</span>
+        <input id="background" type="color" value="#111111">
+      </label>
+      <label class="field">
+        <span>File name</span>
+        <input id="filename" type="text" value="gooderer" maxlength="100" autocomplete="off">
+      </label>
+      <div class="control-actions">
+        <button type="button" id="preview-btn" class="btn" disabled>Preview</button>
+        <button type="button" id="export-btn" class="btn primary" disabled>Export video</button>
+      </div>
+    </section>
+
+    <div class="status-row">
+      <p id="status" role="status"></p>
+      <button type="button" id="cancel-btn" class="btn ghost" hidden>Cancel</button>
+    </div>
+    <div class="bar" id="bar" hidden>
+      <div id="bar-fill"></div>
+    </div>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
