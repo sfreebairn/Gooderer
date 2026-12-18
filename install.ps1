@@ -139,7 +139,7 @@ if (-not $SkipComfyUI) {
     & $venvPython -m pip install -r $videoHelperRequirements
   }
 
-  Write-Host "Downloading $InterpolationEngine frame interpolation model..."
+  Write-Host "Downloading RIFE 4.9 and FILM frame interpolation models..."
   & (Join-Path $PSScriptRoot "download-models.ps1") `
     -ComfyDirectory $ComfyDirectory `
     -InterpolationEngine $InterpolationEngine `
