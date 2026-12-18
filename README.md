@@ -4,7 +4,9 @@ Make old videos gooder.
 ## Windows installer
 
 Run `install.bat` to install local ComfyUI under `services\ComfyUI`. The installer
-requires Git and Python 3.10 or newer.
+requires Git and Python 3.11 or 3.12. If an existing ComfyUI
+virtual environment was created with a different Python version, the installer
+recreates it automatically.
 It also installs the ComfyUI Frame Interpolation custom nodes for RIFE/FILM workflows
 and Video Helper Suite for MP4 output, and downloads both RIFE 4.9 (`rife49.pth`)
 and FILM (`film_net_fp32.pt`) into
