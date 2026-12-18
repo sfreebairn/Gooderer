@@ -12,21 +12,56 @@ $ErrorActionPreference = "Stop"
 Write-Host "Gooderer local installer"
 Write-Host ""
 
+function Get-PythonVersion {
+  param([string]$Command, [string[]]$Arguments = @())
+  try {
+    $probeArguments = @($Arguments) + @("--version")
+    $probeOutput = & $Command @probeArguments 2>&1
+    if ($LASTEXITCODE -ne 0) {
+      return $null
+    }
+    return (($probeOutput | ForEach-Object { "$_" }) -join " ").Trim()
+  } catch {
+    return $null
+  }
+}
+
+function Test-SupportedPythonVersion {
+  param([string]$VersionText)
+  # ComfyUI, PyTorch, and kornia-rs ship prebuilt Windows wheels for Python 3.11 and 3.12.
+  if ([string]::IsNullOrWhiteSpace($VersionText)) {
+    return $false
+  }
+  $match = [regex]::Match($VersionText, "Python (\d+)\.(\d+)")
+  if (-not $match.Success) {
+    return $false
+  }
+  $major = [int]$match.Groups[1].Value
+  $minor = [int]$match.Groups[2].Value
+  return ($major -eq 3 -and ($minor -eq 11 -or $minor -eq 12))
+}
+
 function Find-Python {
-  $candidates = @(
-    @{ Command = "python"; Arguments = @() },
-    @{ Command = "python3"; Arguments = @() },
-    @{ Command = (Join-Path $env:LocalAppData "Programs\Python\Python311\python.exe"); Arguments = @() },
-    @{ Command = (Join-Path $env:LocalAppData "Programs\Python\Python312\python.exe"); Arguments = @() },
-    @{ Command = (Join-Path $env:ProgramFiles "Python311\python.exe"); Arguments = @() },
-    @{ Command = (Join-Path $env:ProgramFiles "Python312\python.exe"); Arguments = @() }
+  # Check known Python 3.11/3.12 install locations first.
+  $fileCandidates = @(
+    (Join-Path $env:LocalAppData "Programs\Python\Python311\python.exe"),
+    (Join-Path $env:LocalAppData "Programs\Python\Python312\python.exe"),
+    (Join-Path $env:ProgramFiles "Python311\python.exe"),
+    (Join-Path $env:ProgramFiles "Python312\python.exe")
   )
-  foreach ($candidate in $candidates) {
-    if (Get-Command $candidate.Command -ErrorAction SilentlyContinue) {
-      $probeArguments = $candidate.Arguments + @("--version")
-      $probeOutput = & $candidate.Command @probeArguments 2>&1
-      if ($LASTEXITCODE -eq 0) {
-        return $candidate
+  foreach ($path in $fileCandidates) {
+    if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+      if (Test-SupportedPythonVersion (Get-PythonVersion -Command $path)) {
+        return @{ Command = $path; Arguments = @() }
+      }
+    }
+  }
+  # Only accept python/python3 from PATH when they are Python 3.11 or 3.12.
+  # The py launcher is intentionally not used (see "Avoid unavailable py runtime").
+  foreach ($name in @("python", "python3")) {
+    if (Get-Command $name -ErrorAction SilentlyContinue) {
+      if (Test-SupportedPythonVersion (Get-PythonVersion -Command $name)) {
+        return @{ Command = $name; Arguments = @() }
       }
     }
   }
@@ -78,8 +113,9 @@ if (-not $SkipComfyUI) {
     $pythonCommand = Find-Python
   }
   if (-not $pythonCommand) {
-    throw "Python 3.11 was installed but is not available in PATH. Open a new terminal and run install.bat again."
+    throw "Python 3.11 or 3.12 is required, but neither was found after attempting to install Python 3.11. Open a new terminal and run install.bat again."
   }
+  Write-Host "Using Python: $($pythonCommand.Command) ($(Get-PythonVersion -Command $pythonCommand.Command -Arguments $pythonCommand.Arguments))"
 
   $serviceParent = Split-Path -Parent $ComfyDirectory
   New-Item -ItemType Directory -Force -Path $serviceParent | Out-Null
@@ -92,6 +128,17 @@ if (-not $SkipComfyUI) {
   }
 
   $venvDirectory = Join-Path $ComfyDirectory "venv"
+  $existingVenvPython = Join-Path $venvDirectory "Scripts\python.exe"
+  if (Test-Path -LiteralPath $existingVenvPython) {
+    $existingVenvVersion = Get-PythonVersion -Command $existingVenvPython
+    if (-not (Test-SupportedPythonVersion $existingVenvVersion)) {
+      $shownVersion = if ($existingVenvVersion) { $existingVenvVersion } else { "an unknown version" }
+      Write-Host "Existing ComfyUI virtual environment uses unsupported Python ($shownVersion); recreating with Python 3.11/3.12..."
+      Remove-Item -LiteralPath $venvDirectory -Recurse -Force
+    } else {
+      Write-Host "Existing ComfyUI virtual environment uses $existingVenvVersion."
+    }
+  }
   if (-not (Test-Path (Join-Path $venvDirectory "Scripts\python.exe"))) {
     Write-Host "Creating ComfyUI Python environment..."
     $venvArguments = $pythonCommand.Arguments + @("-m", "venv", $venvDirectory)
@@ -102,12 +149,16 @@ if (-not $SkipComfyUI) {
     if (-not (Test-Path (Join-Path $venvDirectory "Scripts\python.exe"))) {
       throw "Python created no virtual environment at '$venvDirectory'."
     }
+    $createdVenvVersion = Get-PythonVersion -Command (Join-Path $venvDirectory "Scripts\python.exe")
+    if (-not (Test-SupportedPythonVersion $createdVenvVersion)) {
+      throw "The new ComfyUI virtual environment uses unsupported Python ($createdVenvVersion). Python 3.11 or 3.12 is required."
+    }
   }
 
   $venvPython = Join-Path $venvDirectory "Scripts\python.exe"
   Write-Host "Installing ComfyUI dependencies..."
-  & $venvPython -m pip install --upgrade pip
-  & $venvPython -m pip install -r (Join-Path $ComfyDirectory "requirements.txt")
+  Invoke-External $venvPython @("-m", "pip", "install", "--upgrade", "pip")
+  Invoke-External $venvPython @("-m", "pip", "install", "-r", (Join-Path $ComfyDirectory "requirements.txt"))
 
   $customNodesDirectory = Join-Path $ComfyDirectory "custom_nodes"
   $frameInterpolationDirectory = Join-Path $customNodesDirectory "ComfyUI-Frame-Interpolation"
@@ -122,7 +173,7 @@ if (-not $SkipComfyUI) {
   $frameRequirements = Join-Path $frameInterpolationDirectory "requirements.txt"
   if (Test-Path $frameRequirements) {
     Write-Host "Installing frame interpolation node dependencies..."
-    & $venvPython -m pip install -r $frameRequirements
+    Invoke-External $venvPython @("-m", "pip", "install", "-r", $frameRequirements)
   }
 
   $videoHelperDirectory = Join-Path $customNodesDirectory "ComfyUI-VideoHelperSuite"
@@ -136,7 +187,7 @@ if (-not $SkipComfyUI) {
   $videoHelperRequirements = Join-Path $videoHelperDirectory "requirements.txt"
   if (Test-Path $videoHelperRequirements) {
     Write-Host "Installing Video Helper Suite dependencies..."
-    & $venvPython -m pip install -r $videoHelperRequirements
+    Invoke-External $venvPython @("-m", "pip", "install", "-r", $videoHelperRequirements)
   }
 
   Write-Host "Downloading RIFE 4.9 and FILM frame interpolation models..."
