@@ -8,6 +8,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+function Test-DownloadedFile {
+  param([string]$Path)
+  return (Test-Path -LiteralPath $Path) -and ((Get-Item -LiteralPath $Path).Length -gt 0)
+}
+
 function Download-Model {
   param(
     [string]$Url,
@@ -23,9 +28,45 @@ function Download-Model {
   Write-Host "Downloading $(Split-Path -Leaf $Destination)..."
   $temporaryDestination = "$Destination.download"
   try {
+    # Windows PowerShell 5.1 may not enable TLS 1.2 by default, which GitHub and
+    # Hugging Face require. Newer runtimes may not allow changing this setting.
+    try {
+      [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    } catch {
+    }
+
     Remove-Item -LiteralPath $temporaryDestination -Force -ErrorAction SilentlyContinue
-    Invoke-WebRequest -Uri $Url -OutFile $temporaryDestination -UseBasicParsing
-    Move-Item -LiteralPath $temporaryDestination -Destination $Destination
+
+    # Prefer Windows' built-in curl.exe; fall back to Invoke-WebRequest if it is
+    # unavailable or the download fails.
+    $downloaded = $false
+    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($curl) {
+      try {
+        & $curl.Source --fail --location --retry 3 --retry-delay 2 --output $temporaryDestination $Url
+        if ($LASTEXITCODE -eq 0) {
+          $downloaded = Test-DownloadedFile $temporaryDestination
+        }
+      } catch {
+        $downloaded = $false
+      }
+      if (-not $downloaded) {
+        Write-Host "curl.exe could not download the file; trying PowerShell instead..."
+        Remove-Item -LiteralPath $temporaryDestination -Force -ErrorAction SilentlyContinue
+      }
+    }
+
+    if (-not $downloaded) {
+      # Avoid the slow progress bar in Windows PowerShell 5.1.
+      $ProgressPreference = "SilentlyContinue"
+      Invoke-WebRequest -Uri $Url -OutFile $temporaryDestination -UseBasicParsing
+    }
+
+    if (-not (Test-DownloadedFile $temporaryDestination)) {
+      throw "The downloaded file was missing or empty."
+    }
+
+    Move-Item -LiteralPath $temporaryDestination -Destination $Destination -Force
   } catch {
     Remove-Item -LiteralPath $temporaryDestination -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
