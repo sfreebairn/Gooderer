@@ -477,16 +477,20 @@ function formatBytes(bytes) {
 
 async function exportVideo() {
   if (!items.length || busy) return;
-  const enteredFilename = window.prompt(
-    "Name this video",
-    filenameInput.value.trim() || "gooderer",
-  );
-  if (enteredFilename === null) return;
-
-  filenameInput.value = enteredFilename;
+  // Use the File name field directly. A window.prompt here would consume the
+  // click's user activation, and browsers then refuse to open showSaveFilePicker().
   const filename = normalizeFilename(filenameInput.value);
-  const pickerResult = await pickDownloadLocation(filename);
-  if (pickerResult.canceled) return;
+  let pickerResult;
+  try {
+    pickerResult = await pickDownloadLocation(filename);
+  } catch (error) {
+    setStatus(error instanceof Error ? error.message : "Could not open the save dialog.");
+    return;
+  }
+  if (pickerResult.canceled) {
+    setStatus("Export canceled.");
+    return;
+  }
 
   stopPreview();
   const seconds = clampSeconds();
@@ -641,10 +645,12 @@ async function pickDownloadLocation(filename) {
     });
     return { handle, canceled: false };
   } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
+    if (error && error.name === "AbortError") {
       return { handle: null, canceled: true };
     }
-    throw error;
+    // SecurityError, unsupported context, etc.: fall back to a normal download.
+    console.warn("Save dialog unavailable; falling back to download.", error);
+    return { handle: null, canceled: false };
   }
 }
 
