@@ -5,7 +5,8 @@ Make old videos gooder.
 
 Run `install.bat` to install local ComfyUI under `services\ComfyUI`. The installer
 requires Git and Python 3.10 or newer.
-It also installs the ComfyUI Frame Interpolation custom nodes for RIFE/FILM workflows.
+It also installs the ComfyUI Frame Interpolation custom nodes for RIFE/FILM workflows
+and Video Helper Suite for MP4 output.
 The initial install downloads RIFE 4.9 into
 `services\ComfyUI\models\frame_interpolation\`. Model files are ignored by Git.
 
@@ -46,7 +47,7 @@ Git and Python when they are missing.
 The app can send image sequences to a local ComfyUI server using RIFE or FILM.
 Start ComfyUI with CORS enabled for local browser access and choose ComfyUI + RIFE
 or ComfyUI + FILM in Gooderer. Gooderer builds the ComfyUI workflow automatically,
-then encodes the returned frames as an MP4 in the browser.
+then encodes and saves an MP4 through ComfyUI Video Helper Suite.
 
 Example workflow startup:
 

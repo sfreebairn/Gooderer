@@ -494,29 +494,29 @@ async function exportVideo() {
   const fps = Number(fpsInput.value);
   const framesPerImage = Math.max(1, Math.round(seconds * fps));
   const { width, height } = outputSize();
+  const interpolationMode = interpolationInput.value;
   const currentJob = ++jobId;
   busy = true;
   updateButtons();
-  setProgress(0, items.length * framesPerImage);
-  setStatus("Preparing encoder…");
+  setProgress(0, interpolationMode === "browser" ? items.length * framesPerImage : 1);
+  setStatus(interpolationMode === "browser" ? "Preparing encoder…" : "Preparing ComfyUI workflow…");
 
   let encoder = null;
   try {
-    const interpolationMode = interpolationInput.value;
-    let interpolatedFrames = null;
     if (interpolationMode !== "browser") {
       const engine = interpolationMode === "rife" ? "RIFE" : "FILM";
       const provider = new LocalInterpolationProvider({
         address: comfyAddressInput.value,
         engine,
       });
-      interpolatedFrames = await provider.interpolateSequence(
+      const video = await provider.interpolateSequence(
         items.map((item) => item.file),
         {
           framesPerTransition: Math.max(
             interpolationMode === "film" ? 2 : 1,
             Math.round(seconds * fps),
           ),
+          frameRate: fps,
           width,
           height,
           fit: fitInput.value,
@@ -525,6 +525,14 @@ async function exportVideo() {
         (message) => setStatus(message),
       );
       if (currentJob !== jobId) return;
+      if (pickerResult.handle) {
+        await saveBlobToHandle(video, pickerResult.handle);
+      } else {
+        downloadBlob(video, filename);
+      }
+      setProgress(1, 1);
+      setStatus(`Saved ${filename} · ${formatBytes(video.size)}`);
+      return;
     }
 
     const config = await resolveConfig(width, height, fps);
@@ -552,14 +560,13 @@ async function exportVideo() {
     const { canvas, ctx } = makeCanvas(width, height);
     const frameDuration = Math.round(1_000_000 / fps);
     let frameIndex = 0;
-    const totalFrames = interpolatedFrames?.length || items.length * framesPerImage;
+    const totalFrames = items.length * framesPerImage;
 
-    const frameSourceCount = interpolatedFrames?.length || items.length;
-    for (let imageIndex = 0; imageIndex < frameSourceCount; imageIndex += 1) {
+    for (let imageIndex = 0; imageIndex < items.length; imageIndex += 1) {
       if (currentJob !== jobId) return;
       const item = items[imageIndex];
-      setStatus(`Encoding ${imageIndex + 1} of ${frameSourceCount}…`);
-      const bitmap = await createImageBitmap(interpolatedFrames ? interpolatedFrames[imageIndex] : item.file);
+      setStatus(`Encoding ${imageIndex + 1} of ${items.length}…`);
+      const bitmap = await createImageBitmap(item.file);
       if (currentJob !== jobId) {
         bitmap.close();
         return;
@@ -567,8 +574,7 @@ async function exportVideo() {
       drawStill(ctx, bitmap, width, height);
       bitmap.close();
 
-      const copies = interpolatedFrames ? 1 : framesPerImage;
-      for (let copy = 0; copy < copies; copy += 1) {
+      for (let copy = 0; copy < framesPerImage; copy += 1) {
         if (currentJob !== jobId) return;
         const timestamp = frameIndex * frameDuration;
         const frame = new VideoFrame(canvas, { timestamp, duration: frameDuration });
