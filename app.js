@@ -21,6 +21,12 @@ const previewBtn = document.querySelector("#preview-btn");
 const exportBtn = document.querySelector("#export-btn");
 const cancelBtn = document.querySelector("#cancel-btn");
 const statusEl = document.querySelector("#status");
+const logPanel = document.querySelector("#log-panel");
+const logOutput = document.querySelector("#log-output");
+const logBadge = document.querySelector("#log-badge");
+const copyLogBtn = document.querySelector("#copy-log-btn");
+const downloadLogBtn = document.querySelector("#download-log-btn");
+const clearLogBtn = document.querySelector("#clear-log-btn");
 const bar = document.querySelector("#bar");
 const barFill = document.querySelector("#bar-fill");
 
@@ -83,9 +89,141 @@ function isImage(file) {
   return file.type.startsWith("image/") || IMAGE_EXT.test(file.name);
 }
 
-function setStatus(text) {
+function setStatus(text, isError = false) {
   statusEl.textContent = text;
+  statusEl.classList.toggle("status-error", Boolean(isError));
 }
+
+// ---- Activity & Error Log -------------------------------------------------
+
+const LOG_LIMIT = 500;
+const logEntries = [];
+let logErrorCount = 0;
+
+function formatLogDetails(details) {
+  if (details === undefined || details === null) return "";
+  if (typeof details === "string") return details;
+  if (details instanceof Error) return details.stack || `${details.name}: ${details.message}`;
+  try {
+    return JSON.stringify(details, null, 2);
+  } catch {
+    return String(details);
+  }
+}
+
+function formatLogEntry(entry) {
+  const head = `[${entry.time}] ${entry.level.toUpperCase().padEnd(5)} ${entry.message}`;
+  if (!entry.details) return head;
+  const indented = entry.details.split("\n").map((line) => `    ${line}`).join("\n");
+  return `${head}\n${indented}`;
+}
+
+function renderLog() {
+  logOutput.replaceChildren();
+  if (!logEntries.length) {
+    const empty = document.createElement("div");
+    empty.className = "log-empty";
+    empty.textContent = "No log entries yet.";
+    logOutput.append(empty);
+  }
+  for (const entry of logEntries) {
+    const line = document.createElement("div");
+    line.className = `log-line log-${entry.level}`;
+    line.textContent = formatLogEntry(entry);
+    logOutput.append(line);
+  }
+  logOutput.scrollTop = logOutput.scrollHeight;
+  logBadge.hidden = logErrorCount === 0;
+  logBadge.textContent = `${logErrorCount} error${logErrorCount === 1 ? "" : "s"}`;
+  logPanel.classList.toggle("has-error", logErrorCount > 0);
+}
+
+function logEvent(level, message, details) {
+  const normalized = level === "warn" || level === "error" ? level : "info";
+  const now = new Date();
+  const time = `${now.toLocaleTimeString([], { hour12: false })}.${(String(now.getMilliseconds())).padStart(3, "0")}`;
+  logEntries.push({
+    time: `${now.toLocaleDateString()} ${time}`,
+    level: normalized,
+    message: String(message),
+    details: formatLogDetails(details),
+  });
+  if (normalized === "error") logErrorCount += 1;
+  while (logEntries.length > LOG_LIMIT) {
+    const removed = logEntries.shift();
+    if (removed.level === "error") logErrorCount -= 1;
+  }
+  const writer = normalized === "error" ? console.error : normalized === "warn" ? console.warn : console.log;
+  writer.call(console, `[Gooderer] ${message}`, details ?? "");
+  renderLog();
+}
+
+function getLogText() {
+  return logEntries.length ? logEntries.map(formatLogEntry).join("\n") : "No log entries.";
+}
+
+function revealLog() {
+  logPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  logOutput.scrollTop = logOutput.scrollHeight;
+}
+
+async function copyLog() {
+  const text = getLogText();
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error("Clipboard API unavailable");
+    await navigator.clipboard.writeText(text);
+    setStatus("Log copied to the clipboard.");
+    return;
+  } catch {
+    // Fall back to a temporary textarea for older or restricted browsers.
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.append(area);
+  area.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch {
+    copied = false;
+  }
+  area.remove();
+  setStatus(copied ? "Log copied to the clipboard." : "Could not copy the log. Select the log text and copy it manually.", !copied);
+}
+
+copyLogBtn.addEventListener("click", copyLog);
+downloadLogBtn.addEventListener("click", () => {
+  downloadBlob(new Blob([getLogText()], { type: "text/plain" }), "gooderer-log.txt");
+});
+clearLogBtn.addEventListener("click", () => {
+  logEntries.length = 0;
+  logErrorCount = 0;
+  renderLog();
+});
+
+window.addEventListener("error", (event) => {
+  logEvent("error", `Unhandled error: ${event.message || "unknown error"}`, {
+    source: event.filename,
+    line: event.lineno,
+    column: event.colno,
+    stack: event.error?.stack,
+  });
+});
+
+window.addEventListener("unhandledrejection", (event) => {
+  const reason = event.reason;
+  logEvent("error", `Unhandled promise rejection: ${reason instanceof Error ? reason.message : String(reason)}`, reason);
+});
+
+renderLog();
+logEvent("info", "Gooderer loaded.", {
+  userAgent: navigator.userAgent,
+  saveFilePicker: typeof window.showSaveFilePicker === "function",
+  videoEncoder: "VideoEncoder" in window,
+});
 
 function clampSeconds() {
   const value = Number(secondsInput.value);
@@ -385,6 +523,7 @@ function clearProgress() {
 }
 
 function cancelExport() {
+  logEvent("info", "Export canceled by the user.");
   jobId += 1;
   busy = false;
   clearProgress();
@@ -489,6 +628,7 @@ async function exportVideo() {
   }
   if (pickerResult.canceled) {
     setStatus("Export canceled.");
+    logEvent("info", "Export canceled in the Save dialog.");
     return;
   }
 
@@ -504,14 +644,31 @@ async function exportVideo() {
   updateButtons();
   setProgress(0, interpolationMode === "browser" ? items.length * framesPerImage : 1);
   setStatus(interpolationMode === "browser" ? "Preparing encoder…" : "Preparing ComfyUI workflow…");
+  const modeLabel = interpolationMode === "browser"
+    ? "Browser (no interpolation)"
+    : `ComfyUI + ${interpolationMode === "rife" ? "RIFE" : "FILM"}`;
+  logEvent("info", `Export started: ${modeLabel}.`, {
+    file: filename,
+    images: items.length,
+    secondsEach: seconds,
+    fps,
+    framesPerImage,
+    width,
+    height,
+    fit: fitInput.value,
+    saveDialog: pickerResult.handle ? "file chosen (file created now, written after export)" : "browser download",
+    comfyAddress: interpolationMode === "browser" ? undefined : comfyAddressInput.value,
+  });
 
   let encoder = null;
+  let saved = false;
   try {
     if (interpolationMode !== "browser") {
       const engine = interpolationMode === "rife" ? "RIFE" : "FILM";
       const provider = new LocalInterpolationProvider({
         address: comfyAddressInput.value,
         engine,
+        onLog: logEvent,
       });
       const video = await provider.interpolateSequence(
         items.map((item) => item.file),
@@ -528,7 +685,10 @@ async function exportVideo() {
         },
         (message) => setStatus(message),
       );
-      if (currentJob !== jobId) return;
+      if (currentJob !== jobId) {
+        logEvent("warn", "Export was canceled; the ComfyUI video was not saved.");
+        return;
+      }
       if (pickerResult.handle) {
         await saveBlobToHandle(video, pickerResult.handle);
       } else {
@@ -536,6 +696,8 @@ async function exportVideo() {
       }
       setProgress(1, 1);
       setStatus(`Saved ${filename} · ${formatBytes(video.size)}`);
+      saved = true;
+      logEvent("info", `Export finished: saved ${filename} (${formatBytes(video.size)}, ${video.size} bytes).`);
       return;
     }
 
@@ -602,15 +764,29 @@ async function exportVideo() {
       downloadBlob(blob, filename);
     }
     setStatus(`Saved ${filename} · ${formatBytes(blob.size)}`);
+    saved = true;
+    logEvent("info", `Export finished: saved ${filename} (${formatBytes(blob.size)}, ${blob.size} bytes).`);
   } catch (error) {
     if (currentJob === jobId) {
-      setStatus(error instanceof Error ? error.message : "Export failed.");
+      const message = error instanceof Error ? error.message : String(error || "Export failed.");
+      logEvent("error", "Export failed.", error instanceof Error ? (error.stack || message) : message);
+      if (pickerResult.handle) {
+        logEvent("warn", `The file chosen in the Save dialog (${filename}) was left empty or unchanged because the export failed. Delete it or export again to overwrite it.`);
+      }
+      const summary = message.split("\n")[0];
+      setStatus(`Export failed: ${summary} See the Log below for details.`, true);
+      revealLog();
+    } else {
+      logEvent("warn", "Export stopped after it was canceled.", error instanceof Error ? error.message : String(error));
     }
   } finally {
     try {
       if (encoder && encoder.state !== "closed") encoder.close();
     } catch {
       // The encoder can already be closed after cancel.
+    }
+    if (!saved && currentJob !== jobId && pickerResult.handle) {
+      logEvent("warn", `Export was canceled. The file chosen in the Save dialog (${filename}) was left empty or unchanged. Delete it or export again to overwrite it.`);
     }
     if (currentJob === jobId) {
       busy = false;
@@ -649,7 +825,7 @@ async function pickDownloadLocation(filename) {
       return { handle: null, canceled: true };
     }
     // SecurityError, unsupported context, etc.: fall back to a normal download.
-    console.warn("Save dialog unavailable; falling back to download.", error);
+    logEvent("warn", "Save dialog unavailable; falling back to a browser download.", error);
     return { handle: null, canceled: false };
   }
 }
