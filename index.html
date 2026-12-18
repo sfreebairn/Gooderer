@@ -101,6 +101,22 @@
     <div class="bar" id="bar" hidden>
       <div id="bar-fill"></div>
     </div>
+
+    <section class="log-panel" id="log-panel" aria-label="Activity and error log">
+      <div class="log-head">
+        <div class="log-title">
+          <h2>Log</h2>
+          <span class="log-badge" id="log-badge" hidden></span>
+        </div>
+        <div class="log-actions">
+          <button type="button" id="copy-log-btn" class="btn small">Copy log</button>
+          <button type="button" id="download-log-btn" class="btn small">Download log</button>
+          <button type="button" id="clear-log-btn" class="btn small ghost">Clear</button>
+        </div>
+      </div>
+      <p class="log-hint">Activity &amp; Error Log. If an export fails, copy this log and share it.</p>
+      <pre class="log-output" id="log-output" tabindex="0" aria-live="polite"></pre>
+    </section>
   </div>
   <script type="module" src="./app.js"></script>
 </body>
