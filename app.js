@@ -1,5 +1,11 @@
 import { Muxer, ArrayBufferTarget } from "./vendor/mp4-muxer.mjs";
 import { LocalInterpolationProvider } from "./local-frame-interpolation.js";
+import {
+  cleanupActive,
+  describeCleanupReport,
+  normalizeCleanupStrength,
+  processFrameSequence,
+} from "./frame-cleanup.js";
 
 const addBtn = document.querySelector("#add-btn");
 const fileInput = document.querySelector("#file-input");
@@ -36,6 +42,10 @@ const renderedMeta = document.querySelector("#rendered-meta");
 const renderedVideo = document.querySelector("#rendered-video");
 const renderedSaveBtn = document.querySelector("#rendered-save-btn");
 const renderedCloseBtn = document.querySelector("#rendered-close-btn");
+const previewCanvas = document.querySelector("#preview-canvas");
+const autoAlignInput = document.querySelector("#auto-align");
+const matchBrightnessInput = document.querySelector("#match-brightness");
+const cleanupStrengthInput = document.querySelector("#cleanup-strength");
 
 const items = [];
 let selectedId = null;
@@ -79,7 +89,8 @@ secondsInput.addEventListener("input", () => {
 });
 fpsInput.addEventListener("change", updateSummary);
 sizeInput.addEventListener("change", () => {
-  applyStageLook();
+  stopPreview();
+  updatePreview();
   updateSummary();
   updateSizeNote();
   const size = outputSize();
@@ -87,8 +98,17 @@ sizeInput.addEventListener("change", () => {
     logEvent("info", describeOutputSize(size));
   }
 });
-fitInput.addEventListener("change", applyStageLook);
-backgroundInput.addEventListener("input", applyStageLook);
+fitInput.addEventListener("change", () => {
+  stopPreview();
+  updatePreview();
+});
+backgroundInput.addEventListener("input", () => {
+  applyStageLook();
+  if (cleanupActive(cleanupSettings())) {
+    stopPreview();
+    updatePreview();
+  }
+});
 previewBtn.addEventListener("click", togglePreview);
 exportBtn.addEventListener("click", exportVideo);
 cancelBtn.addEventListener("click", cancelExport);
@@ -597,19 +617,63 @@ function applyStageLook() {
   preview.style.objectFit = fitInput.value === "cover" ? "cover" : "contain";
 }
 
+let previewRun = 0;
+
+function showRawPreview(item) {
+  if (previewCanvas) previewCanvas.hidden = true;
+  preview.hidden = false;
+  preview.src = item.url;
+  preview.alt = item.name;
+}
+
 function updatePreview() {
   const item = selectedItem();
   applyStageLook();
+  previewRun += 1;
   if (!item) {
     preview.hidden = true;
     preview.removeAttribute("src");
+    if (previewCanvas) previewCanvas.hidden = true;
     stageEmpty.hidden = false;
     return;
   }
   stageEmpty.hidden = true;
-  preview.hidden = false;
-  preview.src = item.url;
-  preview.alt = item.name;
+  if (cleanupActive(cleanupSettings()) && previewCanvas) {
+    showCleanedStill(item, previewRun);
+    return;
+  }
+  showRawPreview(item);
+}
+
+// Show the selected frame after the enabled cleanup steps (uses the shared cache).
+async function showCleanedStill(item, run) {
+  try {
+    const { width, height } = outputSize();
+    const processed = await getCleanedFrames(width, height, cleanupSettings());
+    if (run !== previewRun || previewTimer) return;
+    const index = items.findIndex((entry) => entry.id === item.id);
+    const canvas = processed?.canvases[index];
+    if (!canvas) {
+      showRawPreview(item);
+      return;
+    }
+    drawCanvasToPreview(canvas);
+  } catch (error) {
+    logEvent("warn", "Could not show the cleaned preview; showing the original image.", error instanceof Error ? error.message : String(error));
+    if (run === previewRun) showRawPreview(item);
+  }
+}
+
+function drawCanvasToPreview(canvas) {
+  if (!previewCanvas) return;
+  if (previewCanvas.width !== canvas.width || previewCanvas.height !== canvas.height) {
+    previewCanvas.width = canvas.width;
+    previewCanvas.height = canvas.height;
+  }
+  const ctx = previewCanvas.getContext("2d");
+  ctx.drawImage(canvas, 0, 0);
+  preview.hidden = true;
+  previewCanvas.hidden = false;
 }
 
 function updateSummary() {
@@ -644,6 +708,7 @@ function updateButtons() {
 }
 
 function stopPreview() {
+  previewRun += 1;
   if (previewTimer) {
     clearTimeout(previewTimer);
     previewTimer = null;
@@ -651,22 +716,55 @@ function stopPreview() {
   }
 }
 
-function togglePreview() {
+async function togglePreview() {
   if (previewTimer) {
     stopPreview();
+    updatePreview();
     return;
   }
   if (!items.length) return;
   let index = Math.max(0, items.findIndex((item) => item.id === selectedId));
+  const settings = cleanupSettings();
+  let cleaned = null;
+  if (cleanupActive(settings)) {
+    previewRun += 1;
+    const run = previewRun;
+    previewBtn.disabled = true;
+    try {
+      const { width, height } = outputSize();
+      cleaned = await getCleanedFrames(width, height, settings);
+    } catch (error) {
+      logEvent("warn", "Could not prepare cleaned frames for Preview; previewing the original images.", error instanceof Error ? error.message : String(error));
+    }
+    previewBtn.disabled = false;
+    if (run !== previewRun || !items.length) return;
+  }
   const show = () => {
+    if (!items.length) {
+      stopPreview();
+      return;
+    }
+    index %= items.length;
     selectedId = items[index].id;
     markSelected();
-    updatePreview();
+    if (cleaned?.canvases[index]) {
+      applyStageLook();
+      drawCanvasToPreview(cleaned.canvases[index]);
+    } else {
+      updatePreviewKeepingTimer();
+    }
     index = (index + 1) % items.length;
     previewTimer = setTimeout(show, clampSeconds() * 1000);
     updateButtons();
   };
   show();
+}
+
+// Like updatePreview, but without cancelling the running preview loop.
+function updatePreviewKeepingTimer() {
+  const item = selectedItem();
+  applyStageLook();
+  if (item) showRawPreview(item);
 }
 
 function markSelected() {
@@ -696,6 +794,156 @@ function cancelExport() {
   clearProgress();
   updateButtons();
   setStatus("Export cancelled.");
+}
+
+// ---- Frame cleanup (auto-align, match brightness, denoise & sharpen) --------
+
+const AUTO_ALIGN_KEY = "gooderer.autoAlign";
+const MATCH_BRIGHTNESS_KEY = "gooderer.matchBrightness";
+const CLEANUP_STRENGTH_KEY = "gooderer.cleanupStrength";
+
+function readStored(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Preference simply won't persist.
+  }
+}
+
+function loadCleanupPreferences() {
+  if (autoAlignInput) autoAlignInput.checked = readStored(AUTO_ALIGN_KEY) === "1";
+  if (matchBrightnessInput) matchBrightnessInput.checked = readStored(MATCH_BRIGHTNESS_KEY) === "1";
+  if (cleanupStrengthInput) cleanupStrengthInput.value = normalizeCleanupStrength(readStored(CLEANUP_STRENGTH_KEY));
+}
+
+function cleanupSettings() {
+  return {
+    autoAlign: Boolean(autoAlignInput?.checked),
+    matchBrightness: Boolean(matchBrightnessInput?.checked),
+    cleanupStrength: normalizeCleanupStrength(cleanupStrengthInput?.value),
+  };
+}
+
+function describeCleanupSettings(settings) {
+  const parts = [];
+  if (settings.autoAlign) parts.push("auto-align");
+  if (settings.matchBrightness) parts.push("match brightness");
+  if (settings.cleanupStrength !== "off") parts.push("denoise & sharpen " + settings.cleanupStrength);
+  return parts.length ? parts.join(", ") : "off";
+}
+
+function onCleanupChange() {
+  writeStored(AUTO_ALIGN_KEY, autoAlignInput?.checked ? "1" : "0");
+  writeStored(MATCH_BRIGHTNESS_KEY, matchBrightnessInput?.checked ? "1" : "0");
+  writeStored(CLEANUP_STRENGTH_KEY, normalizeCleanupStrength(cleanupStrengthInput?.value));
+  stopPreview();
+  updatePreview();
+}
+
+autoAlignInput?.addEventListener("change", onCleanupChange);
+matchBrightnessInput?.addEventListener("change", onCleanupChange);
+cleanupStrengthInput?.addEventListener("change", onCleanupChange);
+
+// Cache of cleaned frame canvases, keyed by image order/ids, output size, fit,
+// background and cleanup settings, shared by Preview and every export mode.
+const CLEANED_CACHE_LIMIT = 3;
+const cleanedCache = new Map();
+
+function cleanedCacheKey(width, height, settings) {
+  return JSON.stringify([
+    items.map((item) => item.id),
+    width,
+    height,
+    fitInput.value,
+    backgroundInput.value,
+    settings.autoAlign,
+    settings.matchBrightness,
+    settings.cleanupStrength,
+  ]);
+}
+
+async function renderBaseFrame(item, width, height) {
+  const bitmap = await createImageBitmap(item.file);
+  const { canvas, ctx } = makeCanvas(width, height);
+  drawStill(ctx, bitmap, width, height);
+  bitmap.close();
+  return { canvas, ctx };
+}
+
+function imageDataToCanvas(image) {
+  const { canvas, ctx } = makeCanvas(image.width, image.height);
+  const data = image.data instanceof Uint8ClampedArray ? image.data : new Uint8ClampedArray(image.data);
+  ctx.putImageData(new ImageData(data, image.width, image.height), 0, 0);
+  return canvas;
+}
+
+async function getCleanedFrames(width, height, settings) {
+  if (!cleanupActive(settings) || !items.length) return null;
+  const key = cleanedCacheKey(width, height, settings);
+  if (cleanedCache.has(key)) {
+    const hit = cleanedCache.get(key);
+    cleanedCache.delete(key);
+    cleanedCache.set(key, hit);
+    return { ...hit, cached: true };
+  }
+  const started = performance.now();
+  const snapshot = items.slice();
+  const base = [];
+  for (const item of snapshot) {
+    const { canvas, ctx } = await renderBaseFrame(item, width, height);
+    base.push(ctx.getImageData(0, 0, width, height));
+    // Yield so the page stays responsive while preparing many frames.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  const { frames, report } = processFrameSequence(base, {
+    ...settings,
+    fit: fitInput.value,
+    background: backgroundInput.value,
+  });
+  const canvases = frames.map((frame) => imageDataToCanvas(frame));
+  const entry = { canvases, report, key, ms: Math.round(performance.now() - started) };
+  cleanedCache.set(key, entry);
+  while (cleanedCache.size > CLEANED_CACHE_LIMIT) {
+    const oldest = cleanedCache.keys().next().value;
+    cleanedCache.delete(oldest);
+  }
+  return { ...entry, cached: false };
+}
+
+function canvasToBlob(canvas) {
+  if (typeof canvas.convertToBlob === "function") return canvas.convertToBlob({ type: "image/png" });
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Could not encode a cleaned frame."))), "image/png");
+  });
+}
+
+// Prepare cleaned PNG files for ComfyUI (RIFE/FILM) uploads, or null if cleanup is off.
+async function cleanedFilesForComfy(width, height, settings) {
+  const cleaned = await getCleanedFrames(width, height, settings);
+  if (!cleaned) return null;
+  const files = [];
+  for (let index = 0; index < cleaned.canvases.length; index += 1) {
+    const blob = await canvasToBlob(cleaned.canvases[index]);
+    files.push(new File([blob], "gooderer-clean-" + (index + 1) + ".png", { type: "image/png" }));
+  }
+  return { files, cleaned };
+}
+
+function logCleanupSummary(cleaned, settings, context) {
+  if (!cleanupActive(settings) || !cleaned) return;
+  const summary = describeCleanupReport(cleaned.report);
+  logEvent("info", "Frame cleanup (" + context + "): " + describeCleanupSettings(settings) + "." + (summary ? " " + summary + "." : ""), {
+    cached: cleaned.cached,
+    processingMs: cleaned.ms,
+  });
 }
 
 function bitrateFor(width, height, fps) {
@@ -821,6 +1069,7 @@ async function exportVideo() {
   const framesPerImage = Math.max(1, Math.round(seconds * fps));
   const { width, height } = outputSize();
   const interpolationMode = interpolationInput.value;
+  const cleanup = cleanupSettings();
   const currentJob = ++jobId;
   busy = true;
   updateButtons();
@@ -839,6 +1088,7 @@ async function exportVideo() {
     height,
     frameSize: describeOutputSize() || sizeInput.options[sizeInput.selectedIndex]?.textContent || sizeInput.value,
     fit: fitInput.value,
+    frameCleanup: describeCleanupSettings(cleanup),
     saveDialog: pickerResult.handle ? "file chosen (file created now, written after export)" : "browser download",
     comfyAddress: interpolationMode === "browser" ? undefined : comfyAddressInput.value,
   });
@@ -853,8 +1103,18 @@ async function exportVideo() {
         engine,
         onLog: logEvent,
       });
+      let comfyFiles = items.map((item) => item.file);
+      if (cleanupActive(cleanup)) {
+        setStatus("Cleaning up frames…");
+        const prepared = await cleanedFilesForComfy(width, height, cleanup);
+        if (currentJob !== jobId) return;
+        if (prepared) {
+          comfyFiles = prepared.files;
+          logCleanupSummary(prepared.cleaned, cleanup, "ComfyUI + " + engine);
+        }
+      }
       const video = await provider.interpolateSequence(
-        items.map((item) => item.file),
+        comfyFiles,
         {
           framesPerTransition: Math.max(
             interpolationMode === "film" ? 2 : 1,
@@ -909,6 +1169,13 @@ async function exportVideo() {
     encoder.configure(config);
 
     const { canvas, ctx } = makeCanvas(width, height);
+    let cleanedFrames = null;
+    if (cleanupActive(cleanup)) {
+      setStatus("Cleaning up frames…");
+      cleanedFrames = await getCleanedFrames(width, height, cleanup);
+      if (currentJob !== jobId) return;
+      logCleanupSummary(cleanedFrames, cleanup, "Browser");
+    }
     const frameDuration = Math.round(1_000_000 / fps);
     let frameIndex = 0;
     const totalFrames = items.length * framesPerImage;
@@ -917,13 +1184,17 @@ async function exportVideo() {
       if (currentJob !== jobId) return;
       const item = items[imageIndex];
       setStatus(`Encoding ${imageIndex + 1} of ${items.length}…`);
-      const bitmap = await createImageBitmap(item.file);
-      if (currentJob !== jobId) {
+      if (cleanedFrames?.canvases[imageIndex]) {
+        ctx.drawImage(cleanedFrames.canvases[imageIndex], 0, 0);
+      } else {
+        const bitmap = await createImageBitmap(item.file);
+        if (currentJob !== jobId) {
+          bitmap.close();
+          return;
+        }
+        drawStill(ctx, bitmap, width, height);
         bitmap.close();
-        return;
       }
-      drawStill(ctx, bitmap, width, height);
-      bitmap.close();
 
       for (let copy = 0; copy < framesPerImage; copy += 1) {
         if (currentJob !== jobId) return;
@@ -1043,6 +1314,7 @@ function downloadBlob(blob, filename) {
 }
 
 loadPlayAfterRenderPreference();
+loadCleanupPreferences();
 updateSummary();
 applyStageLook();
 updateButtons();

@@ -24,6 +24,7 @@
     <section class="stage-wrap" id="drop-zone">
       <div class="stage" id="stage">
         <img id="preview" alt="" hidden>
+        <canvas id="preview-canvas" aria-label="Cleaned frame preview" hidden></canvas>
         <div class="stage-empty" id="stage-empty">
           <p class="stage-title">Drop images here</p>
           <p class="stage-copy">PNG, JPEG, WebP, GIF, or BMP. They stay on this computer.</p>
@@ -91,6 +92,30 @@
         <span>File name</span>
         <input id="filename" type="text" value="gooderer" maxlength="100" autocomplete="off">
       </label>
+      <div class="cleanup-group" role="group" aria-labelledby="cleanup-title">
+        <div class="cleanup-head">
+          <span class="cleanup-title" id="cleanup-title">Frame cleanup</span>
+          <small class="cleanup-note">Optional. Lines up and evens out scanned frames before Preview and Export.</small>
+        </div>
+        <div class="cleanup-controls">
+          <label class="toggle-check" for="auto-align" title="Shift each frame so the static background (grid, table) lines up with frame 1">
+            <input id="auto-align" type="checkbox">
+            <span>Auto-align frames</span>
+          </label>
+          <label class="toggle-check" for="match-brightness" title="Adjust each frame's brightness and contrast to match frame 1, reducing flicker">
+            <input id="match-brightness" type="checkbox">
+            <span>Match brightness</span>
+          </label>
+          <label class="field cleanup-select">
+            <span>Denoise &amp; sharpen</span>
+            <select id="cleanup-strength">
+              <option value="off" selected>Off</option>
+              <option value="light">Light</option>
+              <option value="medium">Medium</option>
+            </select>
+          </label>
+        </div>
+      </div>
       <div class="control-actions">
         <label class="toggle-check" for="play-after-render" title="When an export finishes, show the video in the player below and start playing it">
           <input id="play-after-render" type="checkbox" checked>
