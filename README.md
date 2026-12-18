@@ -6,15 +6,9 @@ Make old videos gooder.
 Run `install.bat` to install local ComfyUI under `services\ComfyUI`. The installer
 requires Git and Python 3.10 or newer.
 It also installs the ComfyUI Frame Interpolation custom nodes for RIFE/FILM workflows
-and Video Helper Suite for MP4 output.
-The initial install downloads RIFE 4.9 into
+and Video Helper Suite for MP4 output, and downloads both RIFE 4.9 (`rife49.pth`)
+and FILM (`film_net_fp32.pt`) into
 `services\ComfyUI\models\frame_interpolation\`. Model files are ignored by Git.
-
-To choose FILM instead:
-
-```bat
-install.bat -InterpolationEngine FILM
-```
 
 Flux and SDXL are not downloaded by default. Add either optional switch:
 
@@ -23,11 +17,11 @@ install.bat -DownloadFlux
 install.bat -DownloadSDXL
 ```
 
-After ComfyUI is installed, rerun model setup with:
+After ComfyUI is installed, rerun model setup to ensure both frame interpolation
+models are present:
 
 ```bat
-setup-models.bat -InterpolationEngine RIFE
-setup-models.bat -InterpolationEngine FILM
+setup-models.bat
 ```
 
 After installation, run `start-local.bat` to start both ComfyUI and Gooderer locally.

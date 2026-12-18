@@ -45,15 +45,13 @@ if (Test-Path $configFile) {
   Set-Content -LiteralPath $configFile -Value $config -NoNewline
 }
 
-if ($InterpolationEngine -eq "RIFE") {
-  Download-Model `
-    -Url "https://huggingface.co/marduk191/rife/resolve/main/rife49.pth" `
-    -Destination (Join-Path $frameInterpolationDirectory "rife49.pth")
-} else {
-  Download-Model `
-    -Url "https://github.com/dajes/frame-interpolation-pytorch/releases/download/v1.0.0/film_net_fp32.pt" `
-    -Destination (Join-Path $frameInterpolationDirectory "film_net_fp32.pt")
-}
+Download-Model `
+  -Url "https://huggingface.co/marduk191/rife/resolve/main/rife49.pth" `
+  -Destination (Join-Path $frameInterpolationDirectory "rife49.pth")
+
+Download-Model `
+  -Url "https://github.com/dajes/frame-interpolation-pytorch/releases/download/v1.0.0/film_net_fp32.pt" `
+  -Destination (Join-Path $frameInterpolationDirectory "film_net_fp32.pt")
 
 if ($DownloadFlux) {
   Download-Model `
