@@ -13,7 +13,7 @@ To install CPU PyTorch even on an NVIDIA machine, run `install.bat -ForceCpu`.
 It also installs the ComfyUI Frame Interpolation custom nodes for RIFE/FILM workflows
 and Video Helper Suite for MP4 output, and downloads both RIFE 4.9 (`rife49.pth`)
 and FILM (`film_net_fp32.pt`) into
-`services\ComfyUI\models\frame_interpolation\`. Model files are ignored by Git.
+`services\ComfyUI\models\frame_interpolation\rife\` and `services\ComfyUI\models\frame_interpolation\film\`. If an earlier install saved them directly in `models\frame_interpolation\`, model setup moves them into those subfolders. Model files are ignored by Git.
 
 Flux and SDXL are not downloaded by default. Add either optional switch:
 

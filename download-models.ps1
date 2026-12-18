@@ -13,6 +13,32 @@ function Test-DownloadedFile {
   return (Test-Path -LiteralPath $Path) -and ((Get-Item -LiteralPath $Path).Length -gt 0)
 }
 
+function Move-LegacyModel {
+  param(
+    [string]$LegacyPath,
+    [string]$Destination
+  )
+
+  # Earlier versions of Gooderer saved frame interpolation models directly in
+  # models\frame_interpolation\. ComfyUI-Frame-Interpolation looks for them in
+  # the rife\ and film\ subfolders, so move an existing copy there instead of
+  # downloading it again.
+  if (Test-Path -LiteralPath $Destination) {
+    return
+  }
+  if (-not (Test-DownloadedFile $LegacyPath)) {
+    return
+  }
+
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Destination) | Out-Null
+  try {
+    Move-Item -LiteralPath $LegacyPath -Destination $Destination
+    Write-Host "Moved existing model into place: $Destination"
+  } catch {
+    Write-Warning "Could not move ${LegacyPath} to ${Destination}: $($_.Exception.Message)"
+  }
+}
+
 function Download-Model {
   param(
     [string]$Url,
@@ -76,7 +102,16 @@ function Download-Model {
 
 $modelsDirectory = Join-Path $ComfyDirectory "models"
 $frameInterpolationDirectory = Join-Path $modelsDirectory "frame_interpolation"
-New-Item -ItemType Directory -Force -Path $frameInterpolationDirectory | Out-Null
+$rifeDirectory = Join-Path $frameInterpolationDirectory "rife"
+$filmDirectory = Join-Path $frameInterpolationDirectory "film"
+New-Item -ItemType Directory -Force -Path $rifeDirectory | Out-Null
+New-Item -ItemType Directory -Force -Path $filmDirectory | Out-Null
+
+$rifeModel = Join-Path $rifeDirectory "rife49.pth"
+$filmModel = Join-Path $filmDirectory "film_net_fp32.pt"
+
+Move-LegacyModel -LegacyPath (Join-Path $frameInterpolationDirectory "rife49.pth") -Destination $rifeModel
+Move-LegacyModel -LegacyPath (Join-Path $frameInterpolationDirectory "film_net_fp32.pt") -Destination $filmModel
 
 $frameInterpolationNode = Join-Path $ComfyDirectory "custom_nodes\ComfyUI-Frame-Interpolation"
 $configFile = Join-Path $frameInterpolationNode "config.yaml"
@@ -88,11 +123,11 @@ if (Test-Path $configFile) {
 
 Download-Model `
   -Url "https://huggingface.co/marduk191/rife/resolve/main/rife49.pth" `
-  -Destination (Join-Path $frameInterpolationDirectory "rife49.pth")
+  -Destination $rifeModel
 
 Download-Model `
   -Url "https://github.com/dajes/frame-interpolation-pytorch/releases/download/v1.0.0/film_net_fp32.pt" `
-  -Destination (Join-Path $frameInterpolationDirectory "film_net_fp32.pt")
+  -Destination $filmModel
 
 if ($DownloadFlux) {
   Download-Model `
@@ -108,4 +143,5 @@ if ($DownloadSDXL) {
 
 Write-Host ""
 Write-Host "Model setup complete."
-Write-Host "Frame interpolation: $frameInterpolationDirectory"
+Write-Host "RIFE: $rifeModel"
+Write-Host "FILM: $filmModel"

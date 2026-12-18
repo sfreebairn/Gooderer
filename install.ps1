@@ -304,6 +304,10 @@ if (-not $SkipComfyUI) {
       $shortcut.TargetPath = $launcher
       $shortcut.WorkingDirectory = $PSScriptRoot
       $shortcut.Description = "Start Gooderer and ComfyUI locally"
+      $iconPath = Join-Path $PSScriptRoot "assets\gooderer.ico"
+      if (Test-Path -LiteralPath $iconPath) {
+        $shortcut.IconLocation = "$iconPath,0"
+      }
       $shortcut.Save()
       Write-Host "Desktop shortcut: $shortcutPath"
     } catch {
