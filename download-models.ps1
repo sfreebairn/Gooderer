@@ -166,6 +166,41 @@ if ($Character3D) {
     -Url "https://huggingface.co/Comfy-Org/Hunyuan3D_2.0_repackaged/resolve/main/split_files/hunyuan3d-dit-v2-mv-turbo_fp16.safetensors" `
     -Destination $hy3dCheckpoint
   Write-Host "Hunyuan3D-2mv Turbo checkpoint: $hy3dCheckpoint"
+
+  Write-Host ""
+  Write-Host "Setting up AI background removal for Character 3D (IS-Net general-use ONNX, ~179 MB, runs on CPU)..."
+  $bgModel = Join-Path $modelsDirectory "rembg\isnet-general-use.onnx"
+  Download-Model `
+    -Url "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx" `
+    -Destination $bgModel
+  Write-Host "Background-removal model: $bgModel"
+
+  $bgNodeSource = Join-Path $PSScriptRoot "comfy-nodes\gooderer_bg_remove.py"
+  $customNodesDirectory = Join-Path $ComfyDirectory "custom_nodes"
+  $bgNodeDestination = Join-Path $customNodesDirectory "gooderer_bg_remove.py"
+  if (-not (Test-Path -LiteralPath $bgNodeSource)) {
+    throw "Missing $bgNodeSource. Pull the latest Gooderer files (git pull) and try again."
+  }
+  New-Item -ItemType Directory -Force -Path $customNodesDirectory | Out-Null
+  Copy-Item -LiteralPath $bgNodeSource -Destination $bgNodeDestination -Force
+  Write-Host "Installed ComfyUI node: $bgNodeDestination"
+
+  $comfyPython = Join-Path $ComfyDirectory "venv\Scripts\python.exe"
+  if (Test-Path -LiteralPath $comfyPython) {
+    & $comfyPython -c "import onnxruntime" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+      Write-Host "Installing onnxruntime (CPU, prebuilt wheel) into the ComfyUI environment..."
+      & $comfyPython -m pip install onnxruntime
+      if ($LASTEXITCODE -ne 0) {
+        throw "Could not install onnxruntime into $comfyPython."
+      }
+    } else {
+      Write-Host "onnxruntime is already installed."
+    }
+  } else {
+    Write-Warning "ComfyUI Python environment not found at $comfyPython. Run install.bat, then rerun this command."
+  }
+  Write-Host "Restart ComfyUI (close its window and run start-local.bat) so the new node loads."
 }
 
 Write-Host "Model setup complete."

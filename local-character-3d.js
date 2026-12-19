@@ -12,6 +12,9 @@ export const HUNYUAN3D_CHECKPOINT_ALIASES = [
 
 export const CHARACTER_3D_VIEWS = ["front", "left", "back", "right"];
 
+export const BG_REMOVE_NODE = "GoodererRemoveBackground";
+export const BG_REMOVE_MODEL = "isnet-general-use.onnx";
+
 export const HUNYUAN3D_REQUIRED_NODES = [
   "ImageOnlyCheckpointLoader",
   "LoadImage",
@@ -67,7 +70,7 @@ function extractComboChoices(nodeInfo, inputName) {
   return [];
 }
 
-export function inspectCharacter3dCapabilities(objectInfo) {
+export function inspectCharacter3dCapabilities(objectInfo, { removeBackground = false } = {}) {
   if (!objectInfo || typeof objectInfo !== "object") {
     return {
       ok: false,
@@ -120,6 +123,20 @@ export function inspectCharacter3dCapabilities(objectInfo) {
     };
   }
 
+  if (removeBackground && !objectInfo[BG_REMOVE_NODE]) {
+    return {
+      ok: false,
+      ckptName,
+      isTurbo: /turbo/i.test(ckptName),
+      missingNodes: [BG_REMOVE_NODE],
+      missingModels: [],
+      message:
+        `AI background removal node (${BG_REMOVE_NODE}) is not loaded in ComfyUI. ` +
+        "Run from your Gooderer folder: powershell -ExecutionPolicy Bypass -File download-models.ps1 -Character3D " +
+        "then restart ComfyUI (start-local.bat). Or uncheck \"Auto-remove background (AI)\" to build without it.",
+    };
+  }
+
   const isTurbo = /turbo/i.test(ckptName);
   return {
     ok: true,
@@ -137,6 +154,7 @@ export function createHunyuan3dMvWorkflow({
   quality = "fast",
   seed = 42,
   filenamePrefix = "mesh/Gooderer",
+  removeBackground = false,
 }) {
   if (!views || typeof views !== "object" || !CHARACTER_3D_VIEWS.some((v) => Boolean(views[v]))) {
     throw new Error("Character 3D workflow requires at least one view image (front, left, back, or right).");
@@ -172,7 +190,8 @@ export function createHunyuan3dMvWorkflow({
   };
 
   const conditioningInputs = {};
-  let nextId = 10;
+  // View nodes start at 30, above the fixed node ids 1-3 and 20-25.
+  let nextId = 30;
   for (const viewName of CHARACTER_3D_VIEWS) {
     const uploadedName = views[viewName];
     if (!uploadedName) continue;
@@ -185,11 +204,25 @@ export function createHunyuan3dMvWorkflow({
         image: uploadedName,
       },
     };
+    let imageRef = [loadId, 0];
+    if (removeBackground) {
+      const bgId = String(nextId);
+      nextId += 1;
+      workflow[bgId] = {
+        class_type: BG_REMOVE_NODE,
+        inputs: {
+          image: [loadId, 0],
+          subject_fill: 0.8,
+          output_size: 512,
+        },
+      };
+      imageRef = [bgId, 0];
+    }
     workflow[clipId] = {
       class_type: "CLIPVisionEncode",
       inputs: {
         clip_vision: ["1", 1],
-        image: [loadId, 0],
+        image: imageRef,
         crop: "none",
       },
     };
@@ -668,17 +701,23 @@ export class LocalCharacter3dProvider {
 
   async generateGlb(viewBlobs, options = {}, onStatus = null) {
     this.aborted = false;
-    const { quality = "fast", seed = Math.floor(Math.random() * 1_000_000_000), onProgress = null } = options;
+    const {
+      quality = "fast",
+      seed = Math.floor(Math.random() * 1_000_000_000),
+      onProgress = null,
+      removeBackground = false,
+    } = options;
 
     onStatus?.("Checking ComfyUI 3D nodes & Hunyuan3D-2mv model…");
     onProgress?.(0.03);
     const objectInfo = await this.fetchJson("/object_info");
-    const cap = inspectCharacter3dCapabilities(objectInfo);
+    const cap = inspectCharacter3dCapabilities(objectInfo, { removeBackground: Boolean(removeBackground) });
     if (!cap.ok) {
       throw new Error(cap.message);
     }
     this.log("info", `Character 3D preflight passed: ${cap.ckptName}`, {
       quality,
+      removeBackground: Boolean(removeBackground),
       views: Object.keys(viewBlobs).filter((k) => Boolean(viewBlobs[k])),
     });
 
@@ -705,6 +744,7 @@ export class LocalCharacter3dProvider {
       quality,
       seed,
       filenamePrefix: "mesh/Gooderer",
+      removeBackground: Boolean(removeBackground),
     });
 
     const clientId = `gooderer-3d-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

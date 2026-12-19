@@ -251,6 +251,17 @@ if (-not $SkipComfyUI) {
     Write-Host "ComfyUI frame interpolation nodes already exist."
   }
 
+  $bgNodeSource = Join-Path $PSScriptRoot "comfy-nodes\gooderer_bg_remove.py"
+  if (Test-Path -LiteralPath $bgNodeSource) {
+    Copy-Item -LiteralPath $bgNodeSource -Destination (Join-Path $customNodesDirectory "gooderer_bg_remove.py") -Force
+    Write-Host "Installed Gooderer AI background-removal node."
+  }
+  Write-Host "Installing onnxruntime (CPU) for Character 3D background removal..."
+  & $venvPython -m pip install onnxruntime
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warning "Could not install onnxruntime. Character 3D still works with AI background removal unchecked; rerun download-models.ps1 -Character3D later."
+  }
+
   $frameRequirements = Join-Path $frameInterpolationDirectory "requirements.txt"
   if (Test-Path $frameRequirements) {
     Write-Host "Installing frame interpolation node dependencies..."

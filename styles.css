@@ -725,3 +725,26 @@ h2 { margin: 0; font-size: 20px; }
   overflow-wrap: anywhere;
 }
 .c3d-slot.is-filled .c3d-slot-status { color: var(--ink); }
+
+/* Character 3D sits above the video controls */
+.character3d-panel { margin-top: 0; margin-bottom: 14px; }
+.viewer3d-panel { margin-top: 0; margin-bottom: 14px; }
+
+/* Collapsible Activity & error log */
+summary.log-head {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+summary.log-head::-webkit-details-marker { display: none; }
+.log-title::before {
+  content: "▸";
+  color: var(--accent);
+  font-size: 13px;
+  transition: transform 0.15s ease;
+}
+.log-panel[open] > .log-head .log-title::before { transform: rotate(90deg); }
+.log-actions { cursor: default; }
+.log-panel[open] .log-hint { margin-top: 10px; }
+.log-badge.log-badge-warn { background: #b8862a; color: #1c1304; }
+.log-panel.has-warning { border-color: #b8862a; }

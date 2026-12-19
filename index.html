@@ -40,6 +40,120 @@
       <ol class="strip" id="strip"></ol>
     </section>
 
+    <details class="character3d-panel" id="character3d-panel">
+      <summary class="character3d-summary">
+        <span class="character3d-summary-title">Character 3D (.glb)</span>
+        <span class="character3d-summary-note">Sculpt a local 3D mesh from 1–4 angle images via ComfyUI Hunyuan3D-2mv Turbo</span>
+      </summary>
+      <div class="character3d-body">
+        <p class="character3d-hint">
+          Fill any 1–4 angle slots of a character (no particular angle is required — different scenes are fine).
+          Each slot can use a frame from the loaded clip, the selected frame, or a separate image you upload or drop onto the slot (uploads are not added to the video).
+          Outputs an untextured 3D geometry <code>.glb</code> mesh ready to spin here or open in Blender.
+        </p>
+        <div class="character3d-views">
+          <div class="c3d-slot" data-view="front" id="c3d-slot-front">
+            <label class="field">
+              <span>Front view</span>
+              <select id="c3d-view-front" aria-label="Front view source"></select>
+            </label>
+            <div class="c3d-upload-row">
+              <button type="button" class="btn small c3d-upload-btn" data-view="front">Upload image</button>
+              <input class="c3d-upload-input" id="c3d-upload-front" type="file" accept="image/*" hidden>
+            </div>
+            <div class="c3d-upload-preview" id="c3d-upload-preview-front" hidden>
+              <img class="c3d-upload-thumb" id="c3d-upload-thumb-front" alt="">
+              <span class="c3d-upload-name" id="c3d-upload-name-front"></span>
+              <button type="button" class="btn small ghost c3d-clear-btn" data-view="front">Clear</button>
+            </div>
+            <small class="c3d-slot-status" id="c3d-slot-status-front"></small>
+          </div>
+          <div class="c3d-slot" data-view="left" id="c3d-slot-left">
+            <label class="field">
+              <span>Left view</span>
+              <select id="c3d-view-left" aria-label="Left view source"></select>
+            </label>
+            <div class="c3d-upload-row">
+              <button type="button" class="btn small c3d-upload-btn" data-view="left">Upload image</button>
+              <input class="c3d-upload-input" id="c3d-upload-left" type="file" accept="image/*" hidden>
+            </div>
+            <div class="c3d-upload-preview" id="c3d-upload-preview-left" hidden>
+              <img class="c3d-upload-thumb" id="c3d-upload-thumb-left" alt="">
+              <span class="c3d-upload-name" id="c3d-upload-name-left"></span>
+              <button type="button" class="btn small ghost c3d-clear-btn" data-view="left">Clear</button>
+            </div>
+            <small class="c3d-slot-status" id="c3d-slot-status-left"></small>
+          </div>
+          <div class="c3d-slot" data-view="back" id="c3d-slot-back">
+            <label class="field">
+              <span>Back view</span>
+              <select id="c3d-view-back" aria-label="Back view source"></select>
+            </label>
+            <div class="c3d-upload-row">
+              <button type="button" class="btn small c3d-upload-btn" data-view="back">Upload image</button>
+              <input class="c3d-upload-input" id="c3d-upload-back" type="file" accept="image/*" hidden>
+            </div>
+            <div class="c3d-upload-preview" id="c3d-upload-preview-back" hidden>
+              <img class="c3d-upload-thumb" id="c3d-upload-thumb-back" alt="">
+              <span class="c3d-upload-name" id="c3d-upload-name-back"></span>
+              <button type="button" class="btn small ghost c3d-clear-btn" data-view="back">Clear</button>
+            </div>
+            <small class="c3d-slot-status" id="c3d-slot-status-back"></small>
+          </div>
+          <div class="c3d-slot" data-view="right" id="c3d-slot-right">
+            <label class="field">
+              <span>Right view</span>
+              <select id="c3d-view-right" aria-label="Right view source"></select>
+            </label>
+            <div class="c3d-upload-row">
+              <button type="button" class="btn small c3d-upload-btn" data-view="right">Upload image</button>
+              <input class="c3d-upload-input" id="c3d-upload-right" type="file" accept="image/*" hidden>
+            </div>
+            <div class="c3d-upload-preview" id="c3d-upload-preview-right" hidden>
+              <img class="c3d-upload-thumb" id="c3d-upload-thumb-right" alt="">
+              <span class="c3d-upload-name" id="c3d-upload-name-right"></span>
+              <button type="button" class="btn small ghost c3d-clear-btn" data-view="right">Clear</button>
+            </div>
+            <small class="c3d-slot-status" id="c3d-slot-status-right"></small>
+          </div>
+        </div>
+        <div class="character3d-actions">
+          <label class="field character3d-quality-field">
+            <span>3D quality</span>
+            <select id="c3d-quality">
+              <option value="fast" selected>Fast (1080 Ti safe · 10 steps)</option>
+              <option value="detail">Higher detail (20 steps)</option>
+            </select>
+          </label>
+          <label class="toggle-check" for="c3d-remove-bg" title="Use local AI (IS-Net on CPU) in ComfyUI to isolate the character on a clean white background, centered, before building the 3D model">
+            <input id="c3d-remove-bg" type="checkbox" checked>
+            <span>Auto-remove background (AI)</span>
+          </label>
+          <button type="button" id="c3d-build-btn" class="btn primary" disabled>Build 3D model (.glb)</button>
+        </div>
+      </div>
+    </details>
+
+    <section class="viewer3d-panel" id="viewer3d-panel" aria-label="3D character model" hidden>
+      <div class="rendered-head">
+        <div class="rendered-title">
+          <h2>3D character model</h2>
+          <p class="rendered-meta" id="viewer3d-meta"></p>
+        </div>
+        <div class="rendered-actions">
+          <button type="button" id="viewer3d-wire-btn" class="btn small">Wireframe</button>
+          <button type="button" id="viewer3d-spin-btn" class="btn small">Spin</button>
+          <button type="button" id="viewer3d-reset-btn" class="btn small">Reset view</button>
+          <button type="button" id="viewer3d-save-btn" class="btn small primary">Save .glb</button>
+          <button type="button" id="viewer3d-close-btn" class="btn small ghost">Close</button>
+        </div>
+      </div>
+      <div class="viewer3d-canvas-wrap">
+        <canvas id="viewer3d-canvas" aria-label="Interactive 3D character preview"></canvas>
+        <span class="viewer3d-hint">Drag to rotate · Scroll to zoom</span>
+      </div>
+    </section>
+
     <section class="controls" aria-label="Video settings">
       <label class="field">
         <span>Seconds each</span>
@@ -146,101 +260,6 @@
       </div>
     </section>
 
-
-    <details class="character3d-panel" id="character3d-panel">
-      <summary class="character3d-summary">
-        <span class="character3d-summary-title">Character 3D (.glb)</span>
-        <span class="character3d-summary-note">Sculpt a local 3D mesh from 1–4 angle images via ComfyUI Hunyuan3D-2mv Turbo</span>
-      </summary>
-      <div class="character3d-body">
-        <p class="character3d-hint">
-          Fill any 1–4 angle slots of a character (no particular angle is required — different scenes are fine).
-          Each slot can use a frame from the loaded clip, the selected frame, or a separate image you upload or drop onto the slot (uploads are not added to the video).
-          Outputs an untextured 3D geometry <code>.glb</code> mesh ready to spin here or open in Blender.
-        </p>
-        <div class="character3d-views">
-          <div class="c3d-slot" data-view="front" id="c3d-slot-front">
-            <label class="field">
-              <span>Front view</span>
-              <select id="c3d-view-front" aria-label="Front view source"></select>
-            </label>
-            <div class="c3d-upload-row">
-              <button type="button" class="btn small c3d-upload-btn" data-view="front">Upload image</button>
-              <input class="c3d-upload-input" id="c3d-upload-front" type="file" accept="image/*" hidden>
-            </div>
-            <div class="c3d-upload-preview" id="c3d-upload-preview-front" hidden>
-              <img class="c3d-upload-thumb" id="c3d-upload-thumb-front" alt="">
-              <span class="c3d-upload-name" id="c3d-upload-name-front"></span>
-              <button type="button" class="btn small ghost c3d-clear-btn" data-view="front">Clear</button>
-            </div>
-            <small class="c3d-slot-status" id="c3d-slot-status-front"></small>
-          </div>
-          <div class="c3d-slot" data-view="left" id="c3d-slot-left">
-            <label class="field">
-              <span>Left view</span>
-              <select id="c3d-view-left" aria-label="Left view source"></select>
-            </label>
-            <div class="c3d-upload-row">
-              <button type="button" class="btn small c3d-upload-btn" data-view="left">Upload image</button>
-              <input class="c3d-upload-input" id="c3d-upload-left" type="file" accept="image/*" hidden>
-            </div>
-            <div class="c3d-upload-preview" id="c3d-upload-preview-left" hidden>
-              <img class="c3d-upload-thumb" id="c3d-upload-thumb-left" alt="">
-              <span class="c3d-upload-name" id="c3d-upload-name-left"></span>
-              <button type="button" class="btn small ghost c3d-clear-btn" data-view="left">Clear</button>
-            </div>
-            <small class="c3d-slot-status" id="c3d-slot-status-left"></small>
-          </div>
-          <div class="c3d-slot" data-view="back" id="c3d-slot-back">
-            <label class="field">
-              <span>Back view</span>
-              <select id="c3d-view-back" aria-label="Back view source"></select>
-            </label>
-            <div class="c3d-upload-row">
-              <button type="button" class="btn small c3d-upload-btn" data-view="back">Upload image</button>
-              <input class="c3d-upload-input" id="c3d-upload-back" type="file" accept="image/*" hidden>
-            </div>
-            <div class="c3d-upload-preview" id="c3d-upload-preview-back" hidden>
-              <img class="c3d-upload-thumb" id="c3d-upload-thumb-back" alt="">
-              <span class="c3d-upload-name" id="c3d-upload-name-back"></span>
-              <button type="button" class="btn small ghost c3d-clear-btn" data-view="back">Clear</button>
-            </div>
-            <small class="c3d-slot-status" id="c3d-slot-status-back"></small>
-          </div>
-          <div class="c3d-slot" data-view="right" id="c3d-slot-right">
-            <label class="field">
-              <span>Right view</span>
-              <select id="c3d-view-right" aria-label="Right view source"></select>
-            </label>
-            <div class="c3d-upload-row">
-              <button type="button" class="btn small c3d-upload-btn" data-view="right">Upload image</button>
-              <input class="c3d-upload-input" id="c3d-upload-right" type="file" accept="image/*" hidden>
-            </div>
-            <div class="c3d-upload-preview" id="c3d-upload-preview-right" hidden>
-              <img class="c3d-upload-thumb" id="c3d-upload-thumb-right" alt="">
-              <span class="c3d-upload-name" id="c3d-upload-name-right"></span>
-              <button type="button" class="btn small ghost c3d-clear-btn" data-view="right">Clear</button>
-            </div>
-            <small class="c3d-slot-status" id="c3d-slot-status-right"></small>
-          </div>
-        </div>
-        <div class="character3d-actions">
-          <label class="field character3d-quality-field">
-            <span>3D quality</span>
-            <select id="c3d-quality">
-              <option value="fast" selected>Fast (1080 Ti safe · 10 steps)</option>
-              <option value="detail">Higher detail (20 steps)</option>
-            </select>
-          </label>
-          <label class="toggle-check" for="c3d-remove-bg" title="Flood-fill and clear a solid uniform border background before sculpting">
-            <input id="c3d-remove-bg" type="checkbox">
-            <span>Remove solid background</span>
-          </label>
-          <button type="button" id="c3d-build-btn" class="btn primary" disabled>Build 3D model (.glb)</button>
-        </div>
-      </div>
-    </details>
-
     <div class="status-row">
       <p id="status" role="status"></p>
       <button type="button" id="cancel-btn" class="btn ghost" hidden>Cancel</button>
@@ -265,31 +284,10 @@
       </div>
     </section>
 
-
-    <section class="viewer3d-panel" id="viewer3d-panel" aria-label="3D character model" hidden>
-      <div class="rendered-head">
-        <div class="rendered-title">
-          <h2>3D character model</h2>
-          <p class="rendered-meta" id="viewer3d-meta"></p>
-        </div>
-        <div class="rendered-actions">
-          <button type="button" id="viewer3d-wire-btn" class="btn small">Wireframe</button>
-          <button type="button" id="viewer3d-spin-btn" class="btn small">Spin</button>
-          <button type="button" id="viewer3d-reset-btn" class="btn small">Reset view</button>
-          <button type="button" id="viewer3d-save-btn" class="btn small primary">Save .glb</button>
-          <button type="button" id="viewer3d-close-btn" class="btn small ghost">Close</button>
-        </div>
-      </div>
-      <div class="viewer3d-canvas-wrap">
-        <canvas id="viewer3d-canvas" aria-label="Interactive 3D character preview"></canvas>
-        <span class="viewer3d-hint">Drag to rotate · Scroll to zoom</span>
-      </div>
-    </section>
-
-    <section class="log-panel" id="log-panel" aria-label="Activity and error log">
-      <div class="log-head">
+    <details class="log-panel" id="log-panel" aria-label="Activity and error log">
+      <summary class="log-head">
         <div class="log-title">
-          <h2>Log</h2>
+          <h2>Activity &amp; error log</h2>
           <span class="log-badge" id="log-badge" hidden></span>
         </div>
         <div class="log-actions">
@@ -297,10 +295,10 @@
           <button type="button" id="download-log-btn" class="btn small">Download log</button>
           <button type="button" id="clear-log-btn" class="btn small ghost">Clear</button>
         </div>
-      </div>
-      <p class="log-hint">Activity &amp; Error Log. If an export fails, copy this log and share it.</p>
+      </summary>
+      <p class="log-hint">If something fails, copy this log and share it.</p>
       <pre class="log-output" id="log-output" tabindex="0" aria-live="polite"></pre>
-    </section>
+    </details>
   </div>
   <script type="module" src="./app.js"></script>
 </body>

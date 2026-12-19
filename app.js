@@ -333,9 +333,15 @@ function renderLog() {
     logOutput.append(line);
   }
   logOutput.scrollTop = logOutput.scrollHeight;
-  logBadge.hidden = logErrorCount === 0;
-  logBadge.textContent = `${logErrorCount} error${logErrorCount === 1 ? "" : "s"}`;
+  const warningCount = logEntries.filter((entry) => entry.level === "warn").length;
+  const badgeParts = [];
+  if (logErrorCount > 0) badgeParts.push(`${logErrorCount} error${logErrorCount === 1 ? "" : "s"}`);
+  if (warningCount > 0) badgeParts.push(`${warningCount} warning${warningCount === 1 ? "" : "s"}`);
+  logBadge.hidden = badgeParts.length === 0;
+  logBadge.textContent = badgeParts.join(" · ");
+  logBadge.classList.toggle("log-badge-warn", logErrorCount === 0 && warningCount > 0);
   logPanel.classList.toggle("has-error", logErrorCount > 0);
+  logPanel.classList.toggle("has-warning", logErrorCount === 0 && warningCount > 0);
 }
 
 function logEvent(level, message, details) {
@@ -363,6 +369,7 @@ function getLogText() {
 }
 
 function revealLog() {
+  if (logPanel && "open" in logPanel) logPanel.open = true;
   logPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
   logOutput.scrollTop = logOutput.scrollHeight;
 }
@@ -1527,7 +1534,7 @@ updateAiMotionVisibility();
 // ---- Character 3D (.glb via ComfyUI Hunyuan3D-2mv Turbo) --------------------
 
 const C3D_QUALITY_KEY = "gooderer.c3dQuality";
-const C3D_REMOVE_BG_KEY = "gooderer.c3dRemoveBg";
+const C3D_REMOVE_BG_KEY = "gooderer.c3dAutoRemoveBgAi";
 
 let glbViewer = null;
 let lastGeneratedGlb = null; // { blob, filename }
@@ -1538,7 +1545,8 @@ function loadCharacter3dPreferences() {
     c3dQualityInput.value = q;
   }
   if (c3dRemoveBgInput) {
-    c3dRemoveBgInput.checked = readStored(C3D_REMOVE_BG_KEY) === "1";
+    // ON by default; only a saved "0" turns it off.
+    c3dRemoveBgInput.checked = readStored(C3D_REMOVE_BG_KEY) !== "0";
   }
 }
 
@@ -1808,7 +1816,7 @@ async function buildCharacter3d() {
   }
 
   const quality = c3dQualityInput?.value === "detail" ? "detail" : "fast";
-  const removeSolidBackground = Boolean(c3dRemoveBgInput?.checked);
+  const removeBackground = c3dRemoveBgInput ? Boolean(c3dRemoveBgInput.checked) : true;
   const cleanup = cleanupSettings();
   const glbFilename = normalizeGlbFilename(filenameInput.value);
 
@@ -1820,7 +1828,7 @@ async function buildCharacter3d() {
   logEvent("info", `Starting Character 3D (.glb) build via ComfyUI Hunyuan3D-2mv.`, {
     views: Object.fromEntries(Object.entries(viewSources).map(([k, v]) => [k, `${v.name} (${v.kind === "upload" ? "uploaded" : "clip"})`])),
     quality,
-    removeSolidBackground,
+    autoRemoveBackgroundAi: removeBackground,
     cleanup: describeCleanupSettings(cleanup),
     comfyAddress: comfyAddressInput.value,
   });
@@ -1845,11 +1853,11 @@ async function buildCharacter3d() {
       const cleanedCanvas = cleanedCanvases && idx >= 0 ? cleanedCanvases[idx] : null;
       let preparedCanvas;
       if (cleanedCanvas) {
-        preparedCanvas = prepareViewImageCanvas(cleanedCanvas, { size: 512, removeSolidBackground });
+        preparedCanvas = prepareViewImageCanvas(cleanedCanvas, { size: 512, removeSolidBackground: false });
       } else {
         const bitmap = await createImageBitmap(source.kind === "clip" ? source.item.file : source.file);
         try {
-          preparedCanvas = prepareViewImageCanvas(bitmap, { size: 512, removeSolidBackground });
+          preparedCanvas = prepareViewImageCanvas(bitmap, { size: 512, removeSolidBackground: false });
         } finally {
           bitmap.close();
         }
@@ -1868,6 +1876,7 @@ async function buildCharacter3d() {
       viewBlobs,
       {
         quality,
+        removeBackground,
         onProgress: (fraction) => {
           if (currentJob === jobId) setProgress(fraction, 1);
         },
@@ -1942,6 +1951,10 @@ viewer3dCloseBtn?.addEventListener("click", () => {
   if (glbViewer) glbViewer.setTurntable(false);
   viewer3dSpinBtn?.classList.remove("is-active");
 });
+
+for (const button of [copyLogBtn, downloadLogBtn, clearLogBtn]) {
+  button?.addEventListener("click", (event) => event.stopPropagation());
+}
 
 loadCharacter3dPreferences();
 syncCharacter3dViewSelects();

@@ -74,8 +74,15 @@ Download the 3D model once (~4.93 GB, public Hugging Face link, no token needed)
 powershell -ExecutionPolicy Bypass -File download-models.ps1 -Character3D
 ```
 
+This also downloads the AI background-removal model (IS-Net general-use ONNX, ~179 MB),
+installs Gooderer's `GoodererRemoveBackground` ComfyUI node, and installs `onnxruntime`
+(CPU, prebuilt wheel, no C++ build tools) into ComfyUI's Python environment. Restart ComfyUI
+afterwards so the new node loads.
+
 Then start `start-local.bat`, load 1–4 character frames in Gooderer, expand **Character 3D (.glb)**,
-and click **Build 3D model (.glb)**.
+and click **Build 3D model (.glb)**. **Auto-remove background (AI)** is on by default: each angle
+image is isolated on a clean white background and centered (about 80% of the square) on the CPU
+before Hunyuan3D sees it, so backgrounds like the Muybridge grid are not sculpted as slabs.
 
 ## Local frame interpolation
 
