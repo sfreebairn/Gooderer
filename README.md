@@ -1,6 +1,8 @@
 # Gooderer
 Make old videos gooder. 
 
+See the [roadmap](ROADMAP.md) for the project plan and iteration status.
+
 ## Windows installer
 
 Run `install.bat` to install local ComfyUI under `services\ComfyUI`. The installer
