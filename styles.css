@@ -1184,3 +1184,83 @@ details[open] > summary .collapse-title::before { transform: rotate(90deg); }
   opacity: 0.9;
 }
 .c3d-specks-status:empty { display: none; }
+
+/* Iteration 3b: Load .glb + Send 3D frames to Video */
+.character3d-load-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.character3d-load-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.viewer3d-frames {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.02);
+  min-width: 0;
+}
+
+.viewer3d-frames-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+}
+
+.viewer3d-frames-head small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.viewer3d-frames-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.viewer3d-frames-field {
+  min-width: 0;
+}
+
+.viewer3d-frames-field select {
+  padding: 8px 12px;
+}
+
+.viewer3d-frames-controls .toggle-check {
+  align-self: center;
+}
+
+.viewer3d-frames-sep {
+  align-self: stretch;
+  width: 1px;
+  background: var(--line);
+  margin: 0 2px;
+}
+
+.viewer3d-frames-status {
+  margin: 10px 0 0;
+  min-height: 1.2em;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.viewer3d-frames-status.is-error {
+  color: #ff8a7a;
+}
+
+@media (max-width: 640px) {
+  .viewer3d-frames-sep { display: none; }
+  .viewer3d-frames-controls .btn { width: 100%; }
+}

@@ -141,6 +141,11 @@
           <button type="button" id="c3d-build-btn" class="btn primary" disabled>Build 3D model (.glb)</button>
           <button type="button" id="c3d-return-touchup-btn" class="btn" hidden title="Reopen the Step 1 cutouts with your earlier touch-up edits and undo history">Return to touch-up</button>
         </div>
+        <div class="character3d-load-row">
+          <button type="button" id="c3d-load-glb-btn" class="btn" title="Open a .glb you saved earlier in the 3D viewer, entirely in this browser (no ComfyUI needed)">Load .glb</button>
+          <input id="c3d-load-glb-input" type="file" accept=".glb,model/gltf-binary" hidden>
+          <small class="character3d-load-note">Already have a .glb? Open it here to view it and send views or a turntable to Video.</small>
+        </div>
         <section class="c3d-cutout-step" id="c3d-cutout-step" aria-labelledby="c3d-cutout-title" hidden>
           <div class="c3d-cutout-head">
             <strong id="c3d-cutout-title">Step 1 of 2 · AI background-removal cutouts</strong>
@@ -212,6 +217,47 @@
       <div class="viewer3d-canvas-wrap">
         <canvas id="viewer3d-canvas" aria-label="Interactive 3D character preview"></canvas>
         <span class="viewer3d-hint">Drag to rotate · Scroll to zoom</span>
+      </div>
+      <div class="viewer3d-frames" id="viewer3d-frames" role="group" aria-labelledby="viewer3d-frames-title">
+        <div class="viewer3d-frames-head">
+          <strong id="viewer3d-frames-title">Send 3D frames to Video</strong>
+          <small>Snapshots are rendered in this browser and added to the video frame list, where you can reorder, preview, and export them like photos.</small>
+        </div>
+        <div class="viewer3d-frames-controls">
+          <button type="button" id="viewer3d-capture-btn" class="btn" disabled title="Add a PNG of the angle currently shown in the 3D viewer to the video frames">Capture current view</button>
+          <span class="viewer3d-frames-sep" aria-hidden="true"></span>
+          <label class="field viewer3d-frames-field">
+            <span>Frames</span>
+            <select id="viewer3d-turntable-count" aria-label="Turntable frame count">
+              <option value="8">8</option>
+              <option value="12" selected>12</option>
+              <option value="16">16</option>
+              <option value="24">24</option>
+              <option value="36">36</option>
+            </select>
+          </label>
+          <label class="field viewer3d-frames-field">
+            <span>Sweep</span>
+            <select id="viewer3d-turntable-sweep" aria-label="Turntable sweep">
+              <option value="360" selected>360° full spin</option>
+              <option value="180">180° front sweep</option>
+            </select>
+          </label>
+          <label class="field viewer3d-frames-field">
+            <span>Background</span>
+            <select id="viewer3d-frames-bg" aria-label="3D frame background">
+              <option value="dark" selected>Dark studio</option>
+              <option value="light">Light studio</option>
+              <option value="white">Pure white</option>
+            </select>
+          </label>
+          <label class="toggle-check" for="viewer3d-frames-replace" title="Checked: the rendered turntable replaces the current video frames. Unchecked: it is added after them.">
+            <input id="viewer3d-frames-replace" type="checkbox" checked>
+            <span>Replace existing video frames</span>
+          </label>
+          <button type="button" id="viewer3d-turntable-btn" class="btn primary" disabled>Render turntable to Video</button>
+        </div>
+        <p class="viewer3d-frames-status" id="viewer3d-frames-status" role="status" aria-live="polite"></p>
       </div>
     </details>
 
