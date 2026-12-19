@@ -58,6 +58,32 @@ powershell -ExecutionPolicy Bypass -File download-models.ps1 -AiMotion
 
 Then start `start-local.bat` as usual and select **ComfyUI + LTX-Video (AI motion)**.
 
+## Local Character-to-3D (.glb)
+
+Open the **Character 3D (.glb)** panel in Gooderer to generate a local 3D character mesh
+from any 1–4 angle images (Front, Left, Back, Right — no particular angle is required, and
+different scenes are fine). Each angle slot can use a frame from the loaded clip, the currently
+selected frame, or a separate image uploaded (or dropped) straight into that slot without adding
+it to the video clip using stock ComfyUI nodes and **Hunyuan3D-2mv Turbo** (FP16, ~6 GB VRAM, zero extra
+custom nodes or C++ build tools needed). Outputs an untextured 3D geometry `.glb` sculpt
+that you can inspect right in Gooderer's built-in 3D viewer and save for Blender.
+
+Download the 3D model once (~4.93 GB, public Hugging Face link, no token needed):
+
+```bat
+powershell -ExecutionPolicy Bypass -File download-models.ps1 -Character3D
+```
+
+This also downloads the AI background-removal model (IS-Net general-use ONNX, ~179 MB),
+installs Gooderer's `GoodererRemoveBackground` ComfyUI node, and installs `onnxruntime`
+(CPU, prebuilt wheel, no C++ build tools) into ComfyUI's Python environment. Restart ComfyUI
+afterwards so the new node loads.
+
+Then start `start-local.bat`, load 1–4 character frames in Gooderer, expand **Character 3D (.glb)**,
+and click **Build 3D model (.glb)**. **Auto-remove background (AI)** is on by default: each angle
+image is isolated on a clean white background and centered (about 80% of the square) on the CPU
+before Hunyuan3D sees it, so backgrounds like the Muybridge grid are not sculpted as slabs.
+
 ## Local frame interpolation
 
 The app can send image sequences to a local ComfyUI server using RIFE or FILM.

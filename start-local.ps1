@@ -26,6 +26,14 @@ function Test-CudaAvailable {
   }
 }
 
+# Keep the Gooderer AI background-removal node in sync with this copy of Gooderer.
+$bgNodeSource = Join-Path $PSScriptRoot "comfy-nodes\gooderer_bg_remove.py"
+if (Test-Path -LiteralPath $bgNodeSource) {
+  $customNodesDirectory = Join-Path $ComfyDirectory "custom_nodes"
+  New-Item -ItemType Directory -Force -Path $customNodesDirectory | Out-Null
+  Copy-Item -LiteralPath $bgNodeSource -Destination (Join-Path $customNodesDirectory "gooderer_bg_remove.py") -Force
+}
+
 $useCpu = $true
 if ($Cpu) {
   Write-Host "-Cpu specified: starting local ComfyUI in CPU mode..."

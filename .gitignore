@@ -7,3 +7,5 @@ services/**
 *.bin
 *.exe
 *.msi
+__pycache__/
+*.pyc
