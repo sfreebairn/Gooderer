@@ -335,6 +335,276 @@ export class LocalInterpolationProvider {
     this.log("error", "ComfyUI interpolation timed out after 15 minutes.", { promptId });
     throw new Error("ComfyUI interpolation timed out.");
   }
+
+  async interrupt() {
+    try {
+      await fetch(`${this.address}/interrupt`, { method: "POST" });
+      this.log("info", "Sent interrupt signal to ComfyUI.");
+    } catch {
+      // Best-effort interrupt when canceling.
+    }
+  }
+
+  async fetchNodeInfo(nodeName) {
+    const response = await this.request(`/object_info/${encodeURIComponent(nodeName)}`, undefined, `checking ComfyUI node ${nodeName}`);
+    if (response.status === 404) return null;
+    if (!response.ok) {
+      throw new Error(`Could not inspect ComfyUI node ${nodeName}: HTTP ${response.status}`);
+    }
+    const data = await response.json();
+    return data && typeof data === "object" ? (data[nodeName] || null) : null;
+  }
+
+  async checkLtxvReady() {
+    const nodeNames = [
+      "CheckpointLoaderSimple",
+      "CLIPLoader",
+      "LTXVAddGuide",
+      "LTXVCropGuides",
+      "ManualSigmas",
+    ];
+    const entries = await Promise.all(nodeNames.map(async (name) => [name, await this.fetchNodeInfo(name)]));
+    const objectInfo = Object.fromEntries(entries);
+    const result = inspectLtxvPreflight(objectInfo);
+    if (!result.ok) {
+      this.log("error", result.message, {
+        missingNodes: result.missingNodes,
+        missingModels: result.missingModels,
+      });
+      throw new Error(result.message);
+    }
+    this.log("info", "Verified ComfyUI LTX-Video nodes and models.", {
+      checkpoint: result.ckptName,
+      textEncoder: result.clipName,
+    });
+    return result;
+  }
+
+  async waitForImageOutputs(promptId, outputNodeId, onStatus, monitor = null, options = {}) {
+    const started = Date.now();
+    const onProgress = typeof options.onProgress === "function" ? options.onProgress : null;
+    const isCanceled = typeof options.isCanceled === "function" ? options.isCanceled : () => false;
+    const statusPrefix = options.statusPrefix || "";
+    let lastLogged = "";
+    let lastLogAt = 0;
+    let lastQueueCheckFailed = false;
+    for (let attempt = 0; attempt < 900; attempt += 1) {
+      if (isCanceled()) {
+        await this.interrupt();
+        throw new Error("Export canceled.");
+      }
+      const response = await this.request(`/history/${promptId}`, undefined, "checking AI motion progress");
+      if (!response.ok) {
+        const body = await response.text().catch(() => "");
+        this.log("error", `Could not read ComfyUI history (HTTP ${response.status}).`, { body });
+        throw new Error(`Could not read ComfyUI history: HTTP ${response.status} ${body}`.trim());
+      }
+      const history = await response.json();
+      const entry = history[promptId];
+      if (entry) {
+        if (entry.status?.status_str === "error") {
+          const details = formatHistoryError(entry);
+          this.log("error", "ComfyUI reported an AI motion error.", {
+            summary: details,
+            status: entry.status,
+          });
+          throw new Error(details);
+        }
+        const output = entry.outputs?.[outputNodeId];
+        const images = Array.isArray(output?.images) ? output.images : [];
+        if (images.length) {
+          this.log("info", `${statusPrefix}ComfyUI generated ${images.length} frames in ${Math.round((Date.now() - started) / 1000)} s.`, {
+            frames: images.length,
+          });
+          return images;
+        }
+        if (entry.status?.completed === true) {
+          this.log("error", "ComfyUI finished without output frames.", {
+            outputNodeId,
+            outputs: entry.outputs,
+            status: entry.status,
+          });
+          throw new Error("ComfyUI finished without generating any frames. See the Log for details.");
+        }
+      }
+      if (monitor?.executionError) {
+        const details = formatExecutionError(monitor.executionError);
+        this.log("error", "ComfyUI reported an AI motion error (live event).", {
+          summary: details,
+          event: monitor.executionError,
+        });
+        throw new Error(details);
+      }
+
+      if (!entry || (entry.status?.completed !== true && entry.status?.status_str !== "error")) {
+        const state = await this.describeQueueState(promptId, entry, monitor);
+        if (state.queueCheckFailed && !lastQueueCheckFailed) {
+          this.log("warn", "Could not read the ComfyUI queue; continuing with /history checks.", state.queueCheckError);
+        }
+        lastQueueCheckFailed = state.queueCheckFailed;
+        const elapsed = Math.round((Date.now() - started) / 1000);
+        const separator = state.message.endsWith("(") || state.message.endsWith(", ") ? "" : ", ";
+        const message = `${statusPrefix}${state.message}${separator}${elapsed} s elapsed)`;
+        onStatus(message);
+        if (onProgress && state.progress != null) onProgress(state.progress);
+        if (state.key !== lastLogged || Date.now() - lastLogAt >= 15000) {
+          this.log("info", `${message}…`, state.details);
+          lastLogged = state.key;
+          lastLogAt = Date.now();
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    this.log("error", "ComfyUI AI motion timed out after 15 minutes.", { promptId });
+    throw new Error("ComfyUI AI motion timed out.");
+  }
+
+  async downloadImageFrame(imageDescriptor) {
+    const params = new URLSearchParams({
+      filename: imageDescriptor.filename,
+      subfolder: imageDescriptor.subfolder || "",
+      type: imageDescriptor.type || "temp",
+    });
+    const response = await this.request(`/view?${params}`, undefined, "downloading a generated frame");
+    if (!response.ok) {
+      const body = await response.text().catch(() => "");
+      throw new Error(`Could not download generated frame ${imageDescriptor.filename}: HTTP ${response.status} ${body}`.trim());
+    }
+    return response.blob();
+  }
+
+  async generateAiMotionFrames(files, options, onStatus) {
+    if (files.length < 2) {
+      throw new Error("AI motion requires at least two images.");
+    }
+    const isCanceled = typeof options.isCanceled === "function" ? options.isCanceled : () => false;
+    const onProgress = typeof options.onProgress === "function" ? options.onProgress : null;
+
+    onStatus("Checking ComfyUI AI motion models…");
+    const ready = await this.checkLtxvReady();
+    if (isCanceled()) throw new Error("Export canceled.");
+
+    const { width: genWidth, height: genHeight } = computeLtxvDimensions(options.width, options.height);
+    const frameCount = computeLtxvFrameCount(options.seconds, options.frameRate);
+    const totalPairs = files.length - 1;
+    const steps = Number(options.steps) === 16 ? 16 : 8;
+    const prompt = String(options.prompt || "").trim() || DEFAULT_AI_MOTION_PROMPT;
+    const baseSeed = Number.isInteger(options.seed) ? options.seed : Math.floor(Math.random() * 1_000_000_000);
+
+    this.log("info", "ComfyUI LTX-Video AI motion starting.", {
+      address: this.address,
+      images: files.length,
+      pairs: totalPairs,
+      requestedSize: `${options.width}x${options.height}`,
+      generationSize: `${genWidth}x${genHeight}`,
+      framesPerPair: frameCount,
+      frameRate: options.frameRate,
+      steps,
+      prompt,
+      checkpoint: ready.ckptName,
+      textEncoder: ready.clipName,
+      baseSeed,
+    });
+
+    const uploadedNames = [];
+    for (let index = 0; index < files.length; index += 1) {
+      if (isCanceled()) throw new Error("Export canceled.");
+      onStatus(`Uploading image ${index + 1} of ${files.length}…`);
+      const image = await prepareImage(files[index], {
+        width: genWidth,
+        height: genHeight,
+        fit: options.fit,
+        background: options.background,
+      });
+      const name = await this.uploadImage(image, index, files.length);
+      uploadedNames.push(name);
+    }
+
+    const pairFrameLists = [];
+    for (let pairIndex = 0; pairIndex < totalPairs; pairIndex += 1) {
+      if (isCanceled()) throw new Error("Export canceled.");
+      const statusPrefix = `Pair ${pairIndex + 1} of ${totalPairs}: `;
+      const { workflow, outputNodeId } = createLtxvFlf2vWorkflow({
+        startImage: uploadedNames[pairIndex],
+        endImage: uploadedNames[pairIndex + 1],
+        width: genWidth,
+        height: genHeight,
+        frameCount,
+        frameRate: options.frameRate,
+        prompt,
+        steps,
+        seed: baseSeed + pairIndex,
+        ckptName: ready.ckptName,
+        clipName: ready.clipName,
+      });
+      this.log("info", `${statusPrefix}Submitting LTX-Video workflow.`, {
+        startImage: uploadedNames[pairIndex],
+        endImage: uploadedNames[pairIndex + 1],
+        seed: baseSeed + pairIndex,
+      });
+
+      onStatus(`${statusPrefix}Starting LTX-Video…`);
+      const clientId = createClientId();
+      const monitor = new ComfyProgressMonitor(this.address, clientId, workflow, this.log.bind(this));
+      await monitor.open();
+      let imageDescriptors;
+      try {
+        const promptResponse = await this.request("/prompt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: workflow, client_id: clientId }),
+        }, `submitting pair ${pairIndex + 1} of ${totalPairs}`);
+        const promptText = await promptResponse.text();
+        if (!promptResponse.ok) {
+          const message = formatPromptError(promptResponse.status, promptText);
+          this.log("error", `ComfyUI rejected the AI motion workflow (HTTP ${promptResponse.status}).`, {
+            parsed: message,
+            response: safeJson(promptText) ?? promptText,
+          });
+          throw new Error(message);
+        }
+        const promptResult = safeJson(promptText) || {};
+        const promptId = promptResult.prompt_id;
+        if (!promptId) {
+          throw new Error("ComfyUI did not return a prompt ID.");
+        }
+        monitor.setPromptId(promptId);
+        imageDescriptors = await this.waitForImageOutputs(promptId, outputNodeId, onStatus, monitor, {
+          statusPrefix,
+          isCanceled,
+          onProgress: (fraction) => {
+            if (onProgress) onProgress((pairIndex + fraction) / totalPairs);
+          },
+        });
+      } finally {
+        monitor.close();
+      }
+
+      if (isCanceled()) throw new Error("Export canceled.");
+      onStatus(`${statusPrefix}Downloading ${imageDescriptors.length} frames…`);
+      const blobs = [];
+      for (let i = 0; i < imageDescriptors.length; i += 1) {
+        if (isCanceled()) throw new Error("Export canceled.");
+        blobs.push(await this.downloadImageFrame(imageDescriptors[i]));
+      }
+      pairFrameLists.push(blobs);
+      if (onProgress) onProgress((pairIndex + 1) / totalPairs);
+    }
+
+    const frames = deduplicatePairFrames(pairFrameLists);
+    this.log("info", `Collected ${frames.length} stitched AI motion frames across ${totalPairs} pair(s).`, {
+      generationSize: `${genWidth}x${genHeight}`,
+      framesPerPair: frameCount,
+      totalFrames: frames.length,
+    });
+    return {
+      frames,
+      width: genWidth,
+      height: genHeight,
+      frameCountPerPair: frameCount,
+      pairs: totalPairs,
+    };
+  }
 }
 
 function safeJson(text) {
@@ -737,4 +1007,314 @@ class ComfyProgressMonitor {
       // Already closed.
     }
   }
+}
+
+
+export const LTXV_CHECKPOINT = "ltxv-2b-0.9.8-distilled.safetensors";
+export const LTXV_TEXT_ENCODERS = [
+  "t5xxl_fp8_e4m3fn.safetensors",
+  "t5xxl_fp16.safetensors",
+];
+export const LTXV_DISTILLED_SIGMAS = "1.0000, 0.9937, 0.9875, 0.9812, 0.9750, 0.9094, 0.7250, 0.4219, 0.0000";
+export const DEFAULT_AI_MOTION_PROMPT = "smooth natural continuous motion, steady camera, consistent lighting";
+export const DEFAULT_AI_MOTION_NEGATIVE = "low quality, worst quality, deformed, distorted, flicker, jitter, abrupt jump, morphing artifacts";
+
+function roundToMultiple(value, multiple, min) {
+  const rounded = Math.round(value / multiple) * multiple;
+  return Math.max(min, rounded);
+}
+
+export function computeLtxvDimensions(width, height, { maxLongEdge = 768, maxPixels = 768 * 512 } = {}) {
+  const srcW = Math.max(32, Number(width) || 768);
+  const srcH = Math.max(32, Number(height) || 512);
+  let scale = Math.min(1, maxLongEdge / Math.max(srcW, srcH));
+  let w = srcW * scale;
+  let h = srcH * scale;
+  if (w * h > maxPixels) {
+    const areaScale = Math.sqrt(maxPixels / (w * h));
+    w *= areaScale;
+    h *= areaScale;
+  }
+  let outW = roundToMultiple(w, 32, 256);
+  let outH = roundToMultiple(h, 32, 256);
+  while (outW * outH > maxPixels && (outW > 256 || outH > 256)) {
+    if (outW === outH && outW > 256) {
+      outW -= 32;
+      outH -= 32;
+    } else if (outW >= outH && outW > 256) outW -= 32;
+    else if (outH > 256) outH -= 32;
+    else break;
+  }
+  return { width: outW, height: outH };
+}
+
+export function computeLtxvFrameCount(seconds, fps, { minFrames = 9, maxFrames = 65 } = {}) {
+  const raw = Math.round((Number(seconds) || 2) * (Number(fps) || 24));
+  const clamped = Math.max(minFrames, Math.min(maxFrames, raw));
+  // LTX-Video requires 8*k + 1 frames.
+  const k = Math.max(1, Math.round((clamped - 1) / 8));
+  return Math.min(maxFrames, Math.max(minFrames, k * 8 + 1));
+}
+
+export function deduplicatePairFrames(pairFrameLists) {
+  const combined = [];
+  for (let pairIndex = 0; pairIndex < pairFrameLists.length; pairIndex += 1) {
+    const frames = pairFrameLists[pairIndex];
+    if (!Array.isArray(frames) || !frames.length) continue;
+    const start = pairIndex === 0 ? 0 : 1;
+    for (let i = start; i < frames.length; i += 1) {
+      combined.push(frames[i]);
+    }
+  }
+  return combined;
+}
+
+function extractComboChoices(nodeInfo, inputName) {
+  const entry = nodeInfo?.input?.required?.[inputName] || nodeInfo?.input?.optional?.[inputName];
+  if (!Array.isArray(entry) || !entry.length) return [];
+  const first = entry[0];
+  if (Array.isArray(first)) return first.map(String);
+  return [];
+}
+
+export function inspectLtxvPreflight(objectInfo) {
+  const requiredNodes = [
+    "CheckpointLoaderSimple",
+    "CLIPLoader",
+    "LTXVAddGuide",
+    "LTXVCropGuides",
+    "ManualSigmas",
+  ];
+  const missingNodes = requiredNodes.filter((name) => !objectInfo?.[name]);
+  if (missingNodes.length) {
+    return {
+      ok: false,
+      ckptName: null,
+      clipName: null,
+      missingNodes,
+      missingModels: [],
+      message:
+        `Your local ComfyUI installation is missing required LTX-Video node(s): ${missingNodes.join(", ")}. ` +
+        "Update ComfyUI (or re-run install.bat) and restart start-local.bat.",
+    };
+  }
+
+  const checkpoints = extractComboChoices(objectInfo.CheckpointLoaderSimple, "ckpt_name");
+  const textEncoders = extractComboChoices(objectInfo.CLIPLoader, "clip_name");
+  const ckptName = checkpoints.find((name) => name === LTXV_CHECKPOINT || name.endsWith(`/${LTXV_CHECKPOINT}`) || name.endsWith(`\\${LTXV_CHECKPOINT}`)) || null;
+  let clipName = null;
+  for (const preferred of LTXV_TEXT_ENCODERS) {
+    const match = textEncoders.find((name) => name === preferred || name.endsWith(`/${preferred}`) || name.endsWith(`\\${preferred}`));
+    if (match) {
+      clipName = match;
+      break;
+    }
+  }
+
+  const missingModels = [];
+  if (!ckptName) missingModels.push(LTXV_CHECKPOINT);
+  if (!clipName) missingModels.push(LTXV_TEXT_ENCODERS[0]);
+
+  if (missingModels.length) {
+    return {
+      ok: false,
+      ckptName,
+      clipName,
+      missingNodes: [],
+      missingModels,
+      message:
+        `AI motion model file(s) not found in ComfyUI: ${missingModels.join(", ")}. ` +
+        "Download them once from your Gooderer folder with: " +
+        "powershell -ExecutionPolicy Bypass -File download-models.ps1 -AiMotion " +
+        "(then restart ComfyUI or refresh).",
+    };
+  }
+
+  return {
+    ok: true,
+    ckptName,
+    clipName,
+    missingNodes: [],
+    missingModels: [],
+    message: null,
+  };
+}
+
+export function createLtxvFlf2vWorkflow({
+  startImage,
+  endImage,
+  width,
+  height,
+  frameCount,
+  frameRate,
+  prompt = DEFAULT_AI_MOTION_PROMPT,
+  negativePrompt = DEFAULT_AI_MOTION_NEGATIVE,
+  steps = 8,
+  seed = 42,
+  ckptName = LTXV_CHECKPOINT,
+  clipName = LTXV_TEXT_ENCODERS[0],
+}) {
+  if (!startImage || !endImage) {
+    throw new Error("LTX-Video FLF2V workflow requires both startImage and endImage.");
+  }
+  if (!Number.isInteger(width) || width < 64 || width % 32 !== 0) {
+    throw new Error("LTX-Video width must be a positive multiple of 32.");
+  }
+  if (!Number.isInteger(height) || height < 64 || height % 32 !== 0) {
+    throw new Error("LTX-Video height must be a positive multiple of 32.");
+  }
+  if (!Number.isInteger(frameCount) || frameCount < 9 || (frameCount - 1) % 8 !== 0) {
+    throw new Error("LTX-Video frameCount must be 8*k + 1 (at least 9).");
+  }
+  if (!Number.isFinite(frameRate) || frameRate <= 0) {
+    throw new Error("LTX-Video requires a valid frame rate.");
+  }
+
+  const normalizedSteps = Number(steps) === 16 ? 16 : 8;
+  const sigmasNode = normalizedSteps === 8
+    ? {
+        class_type: "ManualSigmas",
+        inputs: {
+          sigmas: LTXV_DISTILLED_SIGMAS,
+        },
+      }
+    : {
+        class_type: "LTXVScheduler",
+        inputs: {
+          steps: normalizedSteps,
+          max_shift: 2.05,
+          base_shift: 0.95,
+          stretch: true,
+          terminal: 0.1,
+          latent: ["10", 2],
+        },
+      };
+
+  const workflow = {
+    "1": {
+      class_type: "CheckpointLoaderSimple",
+      inputs: {
+        ckpt_name: ckptName,
+      },
+    },
+    "2": {
+      class_type: "CLIPLoader",
+      inputs: {
+        clip_name: clipName,
+        type: "ltxv",
+        device: "cpu",
+      },
+    },
+    "3": {
+      class_type: "CLIPTextEncode",
+      inputs: {
+        clip: ["2", 0],
+        text: String(prompt || DEFAULT_AI_MOTION_PROMPT),
+      },
+    },
+    "4": {
+      class_type: "CLIPTextEncode",
+      inputs: {
+        clip: ["2", 0],
+        text: String(negativePrompt || DEFAULT_AI_MOTION_NEGATIVE),
+      },
+    },
+    "5": {
+      class_type: "LTXVConditioning",
+      inputs: {
+        positive: ["3", 0],
+        negative: ["4", 0],
+        frame_rate: Number(frameRate),
+      },
+    },
+    "6": {
+      class_type: "LoadImage",
+      inputs: {
+        image: startImage,
+      },
+    },
+    "7": {
+      class_type: "LoadImage",
+      inputs: {
+        image: endImage,
+      },
+    },
+    "8": {
+      class_type: "EmptyLTXVLatentVideo",
+      inputs: {
+        width,
+        height,
+        length: frameCount,
+        batch_size: 1,
+      },
+    },
+    "9": {
+      class_type: "LTXVAddGuide",
+      inputs: {
+        positive: ["5", 0],
+        negative: ["5", 1],
+        vae: ["1", 2],
+        latent: ["8", 0],
+        image: ["6", 0],
+        frame_idx: 0,
+        strength: 1.0,
+      },
+    },
+    "10": {
+      class_type: "LTXVAddGuide",
+      inputs: {
+        positive: ["9", 0],
+        negative: ["9", 1],
+        vae: ["1", 2],
+        latent: ["9", 2],
+        image: ["7", 0],
+        frame_idx: -1,
+        strength: 1.0,
+      },
+    },
+    "11": {
+      class_type: "KSamplerSelect",
+      inputs: {
+        sampler_name: "euler",
+      },
+    },
+    "12": sigmasNode,
+    "13": {
+      class_type: "SamplerCustom",
+      inputs: {
+        model: ["1", 0],
+        add_noise: true,
+        noise_seed: Number.isInteger(seed) ? seed : 42,
+        cfg: 1.0,
+        positive: ["10", 0],
+        negative: ["10", 1],
+        sampler: ["11", 0],
+        sigmas: ["12", 0],
+        latent_image: ["10", 2],
+      },
+    },
+    "14": {
+      class_type: "LTXVCropGuides",
+      inputs: {
+        positive: ["10", 0],
+        negative: ["10", 1],
+        latent: ["13", 0],
+      },
+    },
+    "15": {
+      class_type: "VAEDecode",
+      inputs: {
+        samples: ["14", 2],
+        vae: ["1", 2],
+      },
+    },
+    "16": {
+      class_type: "PreviewImage",
+      inputs: {
+        images: ["15", 0],
+      },
+    },
+  };
+
+  return { workflow, outputNodeId: "16" };
 }

@@ -3,7 +3,8 @@ param(
   [ValidateSet("RIFE", "FILM")]
   [string]$InterpolationEngine = "RIFE",
   [switch]$DownloadFlux,
-  [switch]$DownloadSDXL
+  [switch]$DownloadSDXL,
+  [switch]$AiMotion
 )
 
 $ErrorActionPreference = "Stop"
@@ -61,7 +62,6 @@ function Download-Model {
     } catch {
     }
 
-    Remove-Item -LiteralPath $temporaryDestination -Force -ErrorAction SilentlyContinue
 
     # Prefer Windows' built-in curl.exe; fall back to Invoke-WebRequest if it is
     # unavailable or the download fails.
@@ -69,7 +69,7 @@ function Download-Model {
     $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
     if ($curl) {
       try {
-        & $curl.Source --fail --location --retry 3 --retry-delay 2 --output $temporaryDestination $Url
+        & $curl.Source --fail --location --continue-at - --retry 3 --retry-delay 2 --output $temporaryDestination $Url
         if ($LASTEXITCODE -eq 0) {
           $downloaded = Test-DownloadedFile $temporaryDestination
         }
@@ -139,6 +139,21 @@ if ($DownloadSDXL) {
   Download-Model `
     -Url "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors" `
     -Destination (Join-Path $modelsDirectory "checkpoints\sd_xl_base_1.0.safetensors")
+}
+
+if ($AiMotion) {
+  Write-Host ""
+  Write-Host "Downloading local AI motion models (LTX-Video 0.9.8 2B Distilled + T5-XXL)..."
+  $ltxCheckpoint = Join-Path $modelsDirectory "checkpoints\ltxv-2b-0.9.8-distilled.safetensors"
+  $t5Encoder = Join-Path $modelsDirectory "text_encoders\t5xxl_fp8_e4m3fn.safetensors"
+  Download-Model `
+    -Url "https://huggingface.co/Lightricks/LTX-Video/resolve/main/ltxv-2b-0.9.8-distilled.safetensors" `
+    -Destination $ltxCheckpoint
+  Download-Model `
+    -Url "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn.safetensors" `
+    -Destination $t5Encoder
+  Write-Host "LTX-Video checkpoint: $ltxCheckpoint"
+  Write-Host "T5-XXL text encoder: $t5Encoder"
 }
 
 Write-Host ""

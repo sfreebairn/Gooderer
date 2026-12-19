@@ -43,6 +43,21 @@ No `.exe` installer is produced. Download this project, then double-click
 `install.bat`. It launches `install.ps1` and uses Windows Package Manager to install
 Git and Python when they are missing.
 
+## Local AI motion (LTX-Video)
+
+For large pose changes or wider gaps between stills where optical flow (RIFE/FILM) warps,
+choose **ComfyUI + LTX-Video (AI motion)** in Gooderer. It generates real intermediate motion
+between each consecutive pair of frames locally using LTX-Video 0.9.8 2B Distilled (tuned for
+11 GB GPUs like the GTX 1080 Ti, with the T5 text encoder running on CPU RAM).
+
+Download the AI motion models once (~11.2 GB total, public Hugging Face links, no token needed):
+
+```bat
+powershell -ExecutionPolicy Bypass -File download-models.ps1 -AiMotion
+```
+
+Then start `start-local.bat` as usual and select **ComfyUI + LTX-Video (AI motion)**.
+
 ## Local frame interpolation
 
 The app can send image sequences to a local ComfyUI server using RIFE or FILM.
