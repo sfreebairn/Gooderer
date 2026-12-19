@@ -189,7 +189,13 @@ class GoodererRemoveBackground:
                     fallback = canvas
                 results.append(_pil_to_array(fallback))
             else:
-                results.append(_pil_to_array(isolated[0]))
+                out_img, info = isolated
+                print(
+                    f"[Gooderer] Background removal image {index}: "
+                    f"foreground {info['foreground_fraction'] * 100:.1f}%, "
+                    f"bbox {info['bbox']} -> {out_img.size[0]}x{out_img.size[1]}"
+                )
+                results.append(_pil_to_array(out_img))
         return (torch.from_numpy(np.stack(results, axis=0)).float(),)
 
 

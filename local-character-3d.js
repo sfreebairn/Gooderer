@@ -33,22 +33,22 @@ export const CHARACTER_3D_PRESETS = {
   fast: {
     id: "fast",
     label: "Fast (1080 Ti safe)",
-    steps: 10,
-    cfg: 4.0,
+    steps: 16,
+    cfg: 4.5,
     guidance: 3.5,
     octreeResolution: 256,
     numChunks: 8000,
-    threshold: 0.6,
+    threshold: 0.5,
   },
   detail: {
     id: "detail",
     label: "Higher detail",
-    steps: 20,
+    steps: 24,
     cfg: 5.0,
     guidance: 3.5,
     octreeResolution: 320,
     numChunks: 8000,
-    threshold: 0.6,
+    threshold: 0.5,
   },
 };
 
