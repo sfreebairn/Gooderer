@@ -218,6 +218,27 @@
         <canvas id="viewer3d-canvas" aria-label="Interactive 3D character preview"></canvas>
         <span class="viewer3d-hint">Drag to rotate · Scroll to zoom</span>
       </div>
+      <div class="viewer3d-color-bar" id="viewer3d-color-bar" role="group" aria-labelledby="viewer3d-color-title">
+        <div class="viewer3d-frames-head">
+          <strong id="viewer3d-color-title">3D surface &amp; color</strong>
+          <small>Project colors from your Character 3D angle photos onto this mesh locally in the browser.</small>
+        </div>
+        <div class="viewer3d-color-controls">
+          <button type="button" id="viewer3d-apply-color-btn" class="btn primary" disabled title="Bake vertex colors from the loaded Character 3D angle images onto this .glb">Apply photo colors</button>
+          <label class="field viewer3d-frames-field">
+            <span>Front facing</span>
+            <select id="viewer3d-front-axis" aria-label="3D model front facing axis">
+              <option value="auto" selected>Auto</option>
+              <option value="+z">+Z</option>
+              <option value="-z">-Z</option>
+              <option value="+x">+X</option>
+              <option value="-x">-X</option>
+            </select>
+          </label>
+          <button type="button" id="viewer3d-shading-btn" class="btn" disabled aria-pressed="false" title="Switch between Textured (photo colors) and Clay (geometry only)">View: Clay</button>
+        </div>
+        <p class="viewer3d-frames-status" id="viewer3d-color-status" role="status" aria-live="polite"></p>
+      </div>
       <div class="viewer3d-frames" id="viewer3d-frames" role="group" aria-labelledby="viewer3d-frames-title">
         <div class="viewer3d-frames-head">
           <strong id="viewer3d-frames-title">Send 3D frames to Video</strong>
@@ -234,6 +255,8 @@
               <option value="16">16</option>
               <option value="24">24</option>
               <option value="36">36</option>
+              <option value="48">48</option>
+              <option value="72">72</option>
             </select>
           </label>
           <label class="field viewer3d-frames-field">
@@ -256,6 +279,7 @@
             <span>Replace existing video frames</span>
           </label>
           <button type="button" id="viewer3d-turntable-btn" class="btn primary" disabled>Render turntable to Video</button>
+          <button type="button" id="viewer3d-ltx-guide-btn" class="btn" disabled title="Render 5 evenly spaced 3D guide keyframes, switch Interpolation to LTX-Video Continuous, and prefill a smooth orbit prompt">Send 3D guide to LTX</button>
         </div>
         <p class="viewer3d-frames-status" id="viewer3d-frames-status" role="status" aria-live="polite"></p>
       </div>
@@ -355,6 +379,13 @@
             <select id="ai-motion-steps">
               <option value="8" selected>Fast (8 steps)</option>
               <option value="16">Higher quality (16 steps)</option>
+            </select>
+          </label>
+          <label class="field ai-motion-pacing-field">
+            <span>LTX pacing</span>
+            <select id="ai-motion-pacing">
+              <option value="continuous" selected>Continuous (smooth multi-keyframe)</option>
+              <option value="pairs">Pair-by-pair (exact stop at each frame)</option>
             </select>
           </label>
         </div>
