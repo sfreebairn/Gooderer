@@ -143,21 +143,40 @@
         <section class="c3d-cutout-step" id="c3d-cutout-step" aria-labelledby="c3d-cutout-title" hidden>
           <div class="c3d-cutout-head">
             <strong id="c3d-cutout-title">Step 1 of 2 · AI background-removal cutouts</strong>
-            <p class="c3d-cutout-note">Check each cutout below before Hunyuan3D runs. Click <strong>Touch up</strong> on any view (or paint directly on its preview) to erase leftover background or restore clipped details before continuing. The 3D build will use these exact cutouts.</p>
+            <p class="c3d-cutout-note">Check each cutout below before Hunyuan3D runs. Click <strong>Touch up</strong> on any view to open the large touch-up editor, where you can zoom in, <strong>Erase</strong> leftover background, <strong>Add back</strong> clipped details, and <strong>Undo</strong> (Ctrl+Z) before continuing. The 3D build will use these exact cutouts.</p>
           </div>
-          <div class="c3d-touchup-bar" id="c3d-touchup-bar" hidden>
-            <span class="c3d-touchup-target" id="c3d-touchup-target">Touch up</span>
-            <div class="c3d-touchup-modes" role="group" aria-label="Touch-up brush mode">
-              <button type="button" id="c3d-brush-erase-btn" class="btn small is-active" data-brush-mode="erase" aria-pressed="true">Erase (background → white)</button>
-              <button type="button" id="c3d-brush-keep-btn" class="btn small" data-brush-mode="keep" aria-pressed="false">Keep (restore original)</button>
+          <div class="c3d-touchup-editor" id="c3d-touchup-editor" hidden>
+            <div class="c3d-touchup-bar" id="c3d-touchup-bar">
+              <span class="c3d-touchup-target" id="c3d-touchup-target">Touch up</span>
+              <div class="c3d-touchup-tabs" id="c3d-touchup-tabs" role="tablist" aria-label="View to touch up"></div>
+              <div class="c3d-touchup-modes" role="group" aria-label="Touch-up brush mode">
+                <button type="button" id="c3d-brush-erase-btn" class="btn small is-active" data-brush-mode="erase" aria-pressed="true" title="Paint leftover background to white">Erase</button>
+                <button type="button" id="c3d-brush-keep-btn" class="btn small" data-brush-mode="keep" aria-pressed="false" title="Paint back pixels from the original photo">Add back</button>
+              </div>
+              <label class="c3d-brush-size-field" for="c3d-brush-size">
+                <span>Brush</span>
+                <input id="c3d-brush-size" type="range" min="8" max="64" step="2" value="28">
+                <span class="c3d-brush-size-value" id="c3d-brush-size-value">28 px</span>
+              </label>
+              <div class="c3d-touchup-zoom" role="group" aria-label="Zoom">
+                <button type="button" id="c3d-zoom-out-btn" class="btn small ghost" aria-label="Zoom out">−</button>
+                <span class="c3d-zoom-value" id="c3d-zoom-value" aria-live="polite">100%</span>
+                <button type="button" id="c3d-zoom-in-btn" class="btn small ghost" aria-label="Zoom in">+</button>
+                <button type="button" id="c3d-zoom-fit-btn" class="btn small ghost">Fit</button>
+                <button type="button" id="c3d-pan-btn" class="btn small ghost" aria-pressed="false" title="Drag to move around when zoomed (or hold Space and drag, or middle-mouse drag)">Pan</button>
+              </div>
+              <button type="button" id="c3d-brush-undo-btn" class="btn small ghost" disabled title="Undo last touch-up (Ctrl+Z)">Undo</button>
+              <button type="button" id="c3d-brush-reset-btn" class="btn small ghost">Reset view</button>
+              <button type="button" id="c3d-brush-done-btn" class="btn small ghost">Done</button>
             </div>
-            <label class="c3d-brush-size-field" for="c3d-brush-size">
-              <span>Brush</span>
-              <input id="c3d-brush-size" type="range" min="8" max="64" step="2" value="28">
-              <span class="c3d-brush-size-value" id="c3d-brush-size-value">28 px</span>
-            </label>
-            <button type="button" id="c3d-brush-reset-btn" class="btn small ghost">Reset view</button>
-            <button type="button" id="c3d-brush-done-btn" class="btn small ghost">Done</button>
+            <p class="c3d-touchup-hint" id="c3d-touchup-hint"><strong>Erase</strong> paints white. <strong>Add back</strong> restores the original photo under the brush. Scroll the mouse wheel (or Ctrl+wheel) to zoom, hold <strong>Space</strong> and drag (or middle-mouse drag) to move around, and press <strong>Ctrl+Z</strong> to undo.</p>
+            <p class="c3d-touchup-fallback" id="c3d-touchup-fallback" hidden>Add back can currently undo anything you erased, but not areas the AI cutout clipped. Restart <code>start-local.bat</code> to load the updated background-removal node, which enables restoring AI-clipped areas too.</p>
+            <div class="c3d-touchup-viewport" id="c3d-touchup-viewport">
+              <div class="c3d-touchup-stage" id="c3d-touchup-stage">
+                <canvas id="c3d-touchup-canvas" class="c3d-touchup-canvas" width="512" height="512" aria-label="Touch-up editor"></canvas>
+                <div class="c3d-brush-cursor" id="c3d-brush-cursor" hidden aria-hidden="true"></div>
+              </div>
+            </div>
           </div>
           <div class="c3d-cutout-grid" id="c3d-cutout-grid"></div>
           <div class="c3d-cutout-actions">

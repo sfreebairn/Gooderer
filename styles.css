@@ -865,7 +865,7 @@ details[open] > summary .collapse-title::before { transform: rotate(90deg); }
 
 .c3d-cutout-step[hidden] { display: none; }
 
-.c3d-cutout-head strong {
+.c3d-cutout-head > strong {
   display: block;
   color: var(--accent);
   font-size: 14px;
@@ -1018,4 +1018,126 @@ details[open] > summary .collapse-title::before { transform: rotate(90deg); }
 @media (max-width: 760px) {
   .c3d-cutout-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .c3d-cutout-actions .btn { flex: 1 1 100%; }
+}
+
+/* Character 3D · Step 1 large touch-up editor (zoom / pan / undo / add back) */
+.c3d-cutout-canvas { cursor: zoom-in; }
+
+.c3d-touchup-editor {
+  margin-top: 12px;
+  padding: 12px;
+  background: rgba(24, 22, 19, 0.72);
+  border: 1px solid #4a4033;
+  border-radius: 10px;
+}
+
+.c3d-touchup-editor[hidden] { display: none; }
+
+.c3d-touchup-editor .c3d-touchup-bar {
+  margin-top: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.c3d-touchup-tabs,
+.c3d-touchup-zoom {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.c3d-touchup-tabs .btn.is-active,
+.c3d-touchup-zoom .btn.is-active,
+.c3d-touchup-btn.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #161411;
+}
+
+.c3d-touchup-zoom .btn { min-width: 32px; }
+
+.c3d-zoom-value {
+  min-width: 46px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.c3d-touchup-hint,
+.c3d-touchup-fallback {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.c3d-touchup-fallback {
+  color: #f0c27a;
+}
+
+.c3d-touchup-fallback[hidden] { display: none; }
+
+.c3d-touchup-viewport {
+  position: relative;
+  width: min(512px, 100%);
+  height: 512px;
+  max-height: 78vh;
+  margin: 10px auto 0;
+  overflow: auto;
+  border: 1px solid #2b2721;
+  border-radius: 10px;
+  background-color: #1a1815;
+  background-image:
+    linear-gradient(45deg, #262320 25%, transparent 25%),
+    linear-gradient(-45deg, #262320 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #262320 75%),
+    linear-gradient(-45deg, transparent 75%, #262320 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  overscroll-behavior: contain;
+}
+
+.c3d-touchup-stage {
+  position: relative;
+  width: 512px;
+  height: 512px;
+}
+
+.c3d-touchup-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #ffffff;
+  cursor: none;
+  touch-action: none;
+  user-select: none;
+  image-rendering: auto;
+}
+
+.c3d-touchup-viewport.is-pan .c3d-touchup-canvas { cursor: grab; }
+.c3d-touchup-viewport.is-panning .c3d-touchup-canvas { cursor: grabbing; }
+
+.c3d-brush-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  border: 1.5px solid #111111;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.c3d-brush-cursor[data-mode="keep"] {
+  border-color: #1f7a3a;
+  box-shadow: 0 0 0 1.5px rgba(120, 230, 150, 0.95);
+}
+
+.c3d-brush-cursor[hidden] { display: none; }
+
+@media (max-width: 760px) {
+  .c3d-touchup-viewport { height: min(420px, 90vw); }
 }
