@@ -4,7 +4,8 @@ param(
   [string]$InterpolationEngine = "RIFE",
   [switch]$DownloadFlux,
   [switch]$DownloadSDXL,
-  [switch]$AiMotion
+  [switch]$AiMotion,
+  [switch]$Character3D
 )
 
 $ErrorActionPreference = "Stop"
@@ -157,6 +158,16 @@ if ($AiMotion) {
 }
 
 Write-Host ""
+if ($Character3D) {
+  Write-Host ""
+  Write-Host "Downloading local Character-to-3D model (Hunyuan3D-2mv Turbo FP16, ~4.93 GB)..."
+  $hy3dCheckpoint = Join-Path $modelsDirectory "checkpoints\hunyuan3d-dit-v2-mv-turbo_fp16.safetensors"
+  Download-Model `
+    -Url "https://huggingface.co/Comfy-Org/Hunyuan3D_2.0_repackaged/resolve/main/split_files/hunyuan3d-dit-v2-mv-turbo_fp16.safetensors" `
+    -Destination $hy3dCheckpoint
+  Write-Host "Hunyuan3D-2mv Turbo checkpoint: $hy3dCheckpoint"
+}
+
 Write-Host "Model setup complete."
 Write-Host "RIFE: $rifeModel"
 Write-Host "FILM: $filmModel"

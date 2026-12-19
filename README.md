@@ -58,6 +58,23 @@ powershell -ExecutionPolicy Bypass -File download-models.ps1 -AiMotion
 
 Then start `start-local.bat` as usual and select **ComfyUI + LTX-Video (AI motion)**.
 
+## Local Character-to-3D (.glb)
+
+Open the **Character 3D (.glb)** panel in Gooderer to generate a local 3D character mesh
+from 1–4 reference frames (Front required; Left, Back, and Right optional — different scenes
+are fine) using stock ComfyUI nodes and **Hunyuan3D-2mv Turbo** (FP16, ~6 GB VRAM, zero extra
+custom nodes or C++ build tools needed). Outputs an untextured 3D geometry `.glb` sculpt
+that you can inspect right in Gooderer's built-in 3D viewer and save for Blender.
+
+Download the 3D model once (~4.93 GB, public Hugging Face link, no token needed):
+
+```bat
+powershell -ExecutionPolicy Bypass -File download-models.ps1 -Character3D
+```
+
+Then start `start-local.bat`, load 1–4 character frames in Gooderer, expand **Character 3D (.glb)**,
+and click **Build 3D model (.glb)**.
+
 ## Local frame interpolation
 
 The app can send image sequences to a local ComfyUI server using RIFE or FILM.

@@ -520,3 +520,151 @@ h2 { margin: 0; font-size: 20px; }
   .cleanup-select { flex: 1 1 100%; }
   .ai-motion-prompt-field, .ai-motion-steps-field { flex: 1 1 100%; }
 }
+
+/* Character 3D (.glb) panel & built-in offline viewer */
+.character3d-panel {
+  margin-top: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.character3d-summary {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding: 13px 16px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.character3d-summary::-webkit-details-marker { display: none; }
+
+.character3d-summary::before {
+  content: "▸";
+  color: var(--accent);
+  font-size: 13px;
+  transition: transform 0.15s ease;
+}
+
+.character3d-panel[open] > .character3d-summary::before {
+  transform: rotate(90deg);
+}
+
+.character3d-summary-title {
+  font-family: Georgia, "Palatino Linotype", serif;
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.character3d-summary-note {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.character3d-body {
+  padding: 0 16px 16px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 12px;
+}
+
+.character3d-hint {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.character3d-hint code {
+  color: var(--ink);
+  background: var(--panel-2);
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+
+.character3d-views {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.character3d-views select { padding: 8px 10px; }
+
+.character3d-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+
+.character3d-quality-field {
+  flex: 0 1 250px;
+  min-width: 210px;
+}
+
+.character3d-quality-field select { padding: 8px 12px; }
+
+.character3d-actions .btn.primary { margin-left: auto; }
+
+.viewer3d-panel {
+  margin-top: 14px;
+  padding: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.viewer3d-canvas-wrap {
+  position: relative;
+  margin-top: 12px;
+  height: 420px;
+  background: #141310;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+#viewer3d-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+
+#viewer3d-canvas:active { cursor: grabbing; }
+
+.viewer3d-hint {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(18, 17, 14, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.btn.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+@media (max-width: 900px) {
+  .character3d-views { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px) {
+  .character3d-views { grid-template-columns: 1fr; }
+  .character3d-quality-field { flex: 1 1 100%; }
+  .character3d-actions .btn.primary { margin-left: 0; width: 100%; }
+  .viewer3d-canvas-wrap { height: 320px; }
+}

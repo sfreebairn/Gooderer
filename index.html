@@ -146,6 +146,52 @@
       </div>
     </section>
 
+
+    <details class="character3d-panel" id="character3d-panel">
+      <summary class="character3d-summary">
+        <span class="character3d-summary-title">Character 3D (.glb)</span>
+        <span class="character3d-summary-note">Sculpt a local 3D mesh from 1–4 frames via ComfyUI Hunyuan3D-2mv Turbo</span>
+      </summary>
+      <div class="character3d-body">
+        <p class="character3d-hint">
+          Pick up to 4 frames of a character (front required; left, back, and right optional — different scenes are fine).
+          Outputs an untextured 3D geometry <code>.glb</code> mesh ready to spin here or open in Blender.
+        </p>
+        <div class="character3d-views">
+          <label class="field">
+            <span>Front view (required)</span>
+            <select id="c3d-view-front"></select>
+          </label>
+          <label class="field">
+            <span>Left view (optional)</span>
+            <select id="c3d-view-left"></select>
+          </label>
+          <label class="field">
+            <span>Back view (optional)</span>
+            <select id="c3d-view-back"></select>
+          </label>
+          <label class="field">
+            <span>Right view (optional)</span>
+            <select id="c3d-view-right"></select>
+          </label>
+        </div>
+        <div class="character3d-actions">
+          <label class="field character3d-quality-field">
+            <span>3D quality</span>
+            <select id="c3d-quality">
+              <option value="fast" selected>Fast (1080 Ti safe · 10 steps)</option>
+              <option value="detail">Higher detail (20 steps)</option>
+            </select>
+          </label>
+          <label class="toggle-check" for="c3d-remove-bg" title="Flood-fill and clear a solid uniform border background before sculpting">
+            <input id="c3d-remove-bg" type="checkbox">
+            <span>Remove solid background</span>
+          </label>
+          <button type="button" id="c3d-build-btn" class="btn primary" disabled>Build 3D model (.glb)</button>
+        </div>
+      </div>
+    </details>
+
     <div class="status-row">
       <p id="status" role="status"></p>
       <button type="button" id="cancel-btn" class="btn ghost" hidden>Cancel</button>
@@ -167,6 +213,27 @@
       </div>
       <div class="rendered-video-wrap">
         <video id="rendered-video" controls playsinline loop preload="metadata"></video>
+      </div>
+    </section>
+
+
+    <section class="viewer3d-panel" id="viewer3d-panel" aria-label="3D character model" hidden>
+      <div class="rendered-head">
+        <div class="rendered-title">
+          <h2>3D character model</h2>
+          <p class="rendered-meta" id="viewer3d-meta"></p>
+        </div>
+        <div class="rendered-actions">
+          <button type="button" id="viewer3d-wire-btn" class="btn small">Wireframe</button>
+          <button type="button" id="viewer3d-spin-btn" class="btn small">Spin</button>
+          <button type="button" id="viewer3d-reset-btn" class="btn small">Reset view</button>
+          <button type="button" id="viewer3d-save-btn" class="btn small primary">Save .glb</button>
+          <button type="button" id="viewer3d-close-btn" class="btn small ghost">Close</button>
+        </div>
+      </div>
+      <div class="viewer3d-canvas-wrap">
+        <canvas id="viewer3d-canvas" aria-label="Interactive 3D character preview"></canvas>
+        <span class="viewer3d-hint">Drag to rotate · Scroll to zoom</span>
       </div>
     </section>
 
