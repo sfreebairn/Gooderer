@@ -96,3 +96,16 @@ Example workflow startup:
 ```bash
 python main.py --enable-cors-header "*"
 ```
+
+## Running Tests
+
+Gooderer includes a zero-dependency regression test suite covering workflow generation,
+offline 3D projective texturing, progress/cleanup utilities, and the background-removal node:
+
+```bash
+# JavaScript unit tests (Node.js built-in test runner)
+node --test tests/*.test.mjs
+
+# Python unit tests (ComfyUI background-removal node)
+python3 -m unittest discover -s tests
+```

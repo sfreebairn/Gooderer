@@ -494,19 +494,27 @@ export class LocalInterpolationProvider {
     if (isCanceled()) throw new Error("Export canceled.");
 
     const { width: genWidth, height: genHeight } = computeLtxvDimensions(options.width, options.height);
+    const motionMode = options.motionMode === "pairs" ? "pairs" : "continuous";
     const frameCount = computeLtxvFrameCount(options.seconds, options.frameRate);
     const totalPairs = files.length - 1;
     const steps = Number(options.steps) === 16 ? 16 : 8;
     const prompt = String(options.prompt || "").trim() || DEFAULT_AI_MOTION_PROMPT;
     const baseSeed = Number.isInteger(options.seed) ? options.seed : Math.floor(Math.random() * 1_000_000_000);
 
+    const windows = motionMode === "continuous"
+      ? planContinuousLtxvWindows(files.length, options.seconds, options.frameRate, 81)
+      : null;
+    const totalPasses = motionMode === "continuous" ? windows.length : totalPairs;
+
     this.log("info", "ComfyUI LTX-Video AI motion starting.", {
       address: this.address,
+      motionMode,
       images: files.length,
-      pairs: totalPairs,
+      passes: totalPasses,
       requestedSize: `${options.width}x${options.height}`,
       generationSize: `${genWidth}x${genHeight}`,
       framesPerPair: frameCount,
+      windows: windows ? windows.map((w) => ({ images: w.imageIndices.length, frameCount: w.frameCount })) : undefined,
       frameRate: options.frameRate,
       steps,
       prompt,
@@ -529,28 +537,60 @@ export class LocalInterpolationProvider {
       uploadedNames.push(name);
     }
 
-    const pairFrameLists = [];
-    for (let pairIndex = 0; pairIndex < totalPairs; pairIndex += 1) {
+    const passFrameLists = [];
+    for (let passIndex = 0; passIndex < totalPasses; passIndex += 1) {
       if (isCanceled()) throw new Error("Export canceled.");
-      const statusPrefix = `Pair ${pairIndex + 1} of ${totalPairs}: `;
-      const { workflow, outputNodeId } = createLtxvFlf2vWorkflow({
-        startImage: uploadedNames[pairIndex],
-        endImage: uploadedNames[pairIndex + 1],
-        width: genWidth,
-        height: genHeight,
-        frameCount,
-        frameRate: options.frameRate,
-        prompt,
-        steps,
-        seed: baseSeed + pairIndex,
-        ckptName: ready.ckptName,
-        clipName: ready.clipName,
-      });
-      this.log("info", `${statusPrefix}Submitting LTX-Video workflow.`, {
-        startImage: uploadedNames[pairIndex],
-        endImage: uploadedNames[pairIndex + 1],
-        seed: baseSeed + pairIndex,
-      });
+      let statusPrefix;
+      let workflow;
+      let outputNodeId;
+      let submitContext;
+
+      if (motionMode === "continuous") {
+        const win = windows[passIndex];
+        const winImages = win.imageIndices.map((idx) => uploadedNames[idx]);
+        statusPrefix = totalPasses === 1
+          ? `Continuous pass (${winImages.length} keyframes): `
+          : `Window ${passIndex + 1} of ${totalPasses} (${winImages.length} keyframes): `;
+        ({ workflow, outputNodeId } = createLtxvMultiGuideWorkflow({
+          images: winImages,
+          width: genWidth,
+          height: genHeight,
+          frameCount: win.frameCount,
+          frameRate: options.frameRate,
+          prompt,
+          steps,
+          seed: baseSeed + passIndex,
+          ckptName: ready.ckptName,
+          clipName: ready.clipName,
+        }));
+        submitContext = `submitting continuous window ${passIndex + 1} of ${totalPasses}`;
+        this.log("info", `${statusPrefix}Submitting continuous multi-keyframe LTX-Video workflow.`, {
+          images: winImages,
+          frameCount: win.frameCount,
+          seed: baseSeed + passIndex,
+        });
+      } else {
+        statusPrefix = `Pair ${passIndex + 1} of ${totalPairs}: `;
+        ({ workflow, outputNodeId } = createLtxvFlf2vWorkflow({
+          startImage: uploadedNames[passIndex],
+          endImage: uploadedNames[passIndex + 1],
+          width: genWidth,
+          height: genHeight,
+          frameCount,
+          frameRate: options.frameRate,
+          prompt,
+          steps,
+          seed: baseSeed + passIndex,
+          ckptName: ready.ckptName,
+          clipName: ready.clipName,
+        }));
+        submitContext = `submitting pair ${passIndex + 1} of ${totalPairs}`;
+        this.log("info", `${statusPrefix}Submitting LTX-Video workflow.`, {
+          startImage: uploadedNames[passIndex],
+          endImage: uploadedNames[passIndex + 1],
+          seed: baseSeed + passIndex,
+        });
+      }
 
       onStatus(`${statusPrefix}Starting LTX-Video…`);
       const clientId = createClientId();
@@ -562,7 +602,7 @@ export class LocalInterpolationProvider {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ prompt: workflow, client_id: clientId }),
-        }, `submitting pair ${pairIndex + 1} of ${totalPairs}`);
+        }, submitContext);
         const promptText = await promptResponse.text();
         if (!promptResponse.ok) {
           const message = formatPromptError(promptResponse.status, promptText);
@@ -582,7 +622,7 @@ export class LocalInterpolationProvider {
           statusPrefix,
           isCanceled,
           onProgress: (fraction) => {
-            if (onProgress) onProgress((pairIndex + fraction) / totalPairs);
+            if (onProgress) onProgress((passIndex + fraction) / totalPasses);
           },
         });
       } finally {
@@ -596,12 +636,13 @@ export class LocalInterpolationProvider {
         if (isCanceled()) throw new Error("Export canceled.");
         blobs.push(await this.downloadImageFrame(imageDescriptors[i]));
       }
-      pairFrameLists.push(blobs);
-      if (onProgress) onProgress((pairIndex + 1) / totalPairs);
+      passFrameLists.push(blobs);
+      if (onProgress) onProgress((passIndex + 1) / totalPasses);
     }
 
-    const frames = deduplicatePairFrames(pairFrameLists);
-    this.log("info", `Collected ${frames.length} stitched AI motion frames across ${totalPairs} pair(s).`, {
+    const frames = deduplicatePairFrames(passFrameLists);
+    this.log("info", `Collected ${frames.length} stitched AI motion frames across ${totalPasses} ${motionMode === "continuous" ? "continuous pass(es)" : "pair(s)"}.`, {
+      motionMode,
       generationSize: `${genWidth}x${genHeight}`,
       framesPerPair: frameCount,
       totalFrames: frames.length,
@@ -612,6 +653,8 @@ export class LocalInterpolationProvider {
       height: genHeight,
       frameCountPerPair: frameCount,
       pairs: totalPairs,
+      passes: totalPasses,
+      motionMode,
     };
   }
 }
@@ -1351,4 +1394,250 @@ export function createLtxvFlf2vWorkflow({
   };
 
   return { workflow, outputNodeId: "16" };
+}
+
+
+export function planContinuousLtxvWindows(totalImages, secondsPerPair, fps, maxWindowFrames = 81) {
+  const n = Math.floor(Number(totalImages) || 0);
+  if (n < 2) {
+    throw new Error("Continuous LTX-Video requires at least two images.");
+  }
+  const safeMax = Math.max(9, Math.floor((Math.min(81, Number(maxWindowFrames) || 81) - 1) / 8) * 8 + 1);
+  const framesPerStep = Math.max(4, Math.round((Number(secondsPerPair) || 2) * (Number(fps) || 24)));
+
+  const snapFrameCount = (raw) => {
+    const clamped = Math.max(9, Math.min(safeMax, raw));
+    const k = Math.max(1, Math.round((clamped - 1) / 8));
+    return Math.min(safeMax, Math.max(9, k * 8 + 1));
+  };
+
+  const totalIntervals = n - 1;
+  const totalRaw = totalIntervals * framesPerStep + 1;
+  if (totalRaw <= safeMax) {
+    const imageIndices = [];
+    for (let i = 0; i < n; i += 1) imageIndices.push(i);
+    return [{
+      startImageIndex: 0,
+      endImageIndex: n - 1,
+      imageIndices,
+      frameCount: snapFrameCount(totalRaw),
+    }];
+  }
+
+  const maxStepsPerWindow = Math.max(1, Math.floor((safeMax - 1) / framesPerStep));
+  const windows = [];
+  let start = 0;
+  while (start < n - 1) {
+    const end = Math.min(n - 1, start + maxStepsPerWindow);
+    const imageIndices = [];
+    for (let i = start; i <= end; i += 1) imageIndices.push(i);
+    const raw = (end - start) * framesPerStep + 1;
+    windows.push({
+      startImageIndex: start,
+      endImageIndex: end,
+      imageIndices,
+      frameCount: snapFrameCount(raw),
+    });
+    start = end;
+  }
+  return windows;
+}
+
+export function createLtxvMultiGuideWorkflow({
+  images,
+  width,
+  height,
+  frameCount,
+  frameRate,
+  prompt = DEFAULT_AI_MOTION_PROMPT,
+  negativePrompt = DEFAULT_AI_MOTION_NEGATIVE,
+  steps = 8,
+  seed = 42,
+  ckptName = LTXV_CHECKPOINT,
+  clipName = LTXV_TEXT_ENCODERS[0],
+  guideStrength = 1.0,
+}) {
+  if (!Array.isArray(images) || images.length < 2) {
+    throw new Error("LTX-Video multi-guide workflow requires at least 2 images.");
+  }
+  if (images.some((img) => !img)) {
+    throw new Error("LTX-Video multi-guide workflow received an empty image name.");
+  }
+  if (!Number.isInteger(width) || width < 64 || width % 32 !== 0) {
+    throw new Error("LTX-Video width must be a positive multiple of 32.");
+  }
+  if (!Number.isInteger(height) || height < 64 || height % 32 !== 0) {
+    throw new Error("LTX-Video height must be a positive multiple of 32.");
+  }
+  if (!Number.isInteger(frameCount) || frameCount < 9 || frameCount > 81 || (frameCount - 1) % 8 !== 0) {
+    throw new Error("LTX-Video frameCount must be 8*k + 1 between 9 and 81.");
+  }
+  if (!Number.isFinite(frameRate) || frameRate <= 0) {
+    throw new Error("LTX-Video requires a valid frame rate.");
+  }
+
+  const normalizedSteps = Number(steps) === 16 ? 16 : 8;
+  const strength = Number.isFinite(guideStrength) ? Math.max(0.1, Math.min(1.0, guideStrength)) : 1.0;
+
+  const workflow = {
+    "1": {
+      class_type: "CheckpointLoaderSimple",
+      inputs: {
+        ckpt_name: ckptName,
+      },
+    },
+    "2": {
+      class_type: "CLIPLoader",
+      inputs: {
+        clip_name: clipName,
+        type: "ltxv",
+        device: "cpu",
+      },
+    },
+    "3": {
+      class_type: "CLIPTextEncode",
+      inputs: {
+        clip: ["2", 0],
+        text: String(prompt || DEFAULT_AI_MOTION_PROMPT),
+      },
+    },
+    "4": {
+      class_type: "CLIPTextEncode",
+      inputs: {
+        clip: ["2", 0],
+        text: String(negativePrompt || DEFAULT_AI_MOTION_NEGATIVE),
+      },
+    },
+    "5": {
+      class_type: "LTXVConditioning",
+      inputs: {
+        positive: ["3", 0],
+        negative: ["4", 0],
+        frame_rate: Number(frameRate),
+      },
+    },
+    "6": {
+      class_type: "EmptyLTXVLatentVideo",
+      inputs: {
+        width,
+        height,
+        length: frameCount,
+        batch_size: 1,
+      },
+    },
+  };
+
+  let nextId = 7;
+  let prevPositive = ["5", 0];
+  let prevNegative = ["5", 1];
+  let prevLatent = ["6", 0];
+
+  const count = images.length;
+  for (let k = 0; k < count; k += 1) {
+    const loadId = String(nextId++);
+    const guideId = String(nextId++);
+    workflow[loadId] = {
+      class_type: "LoadImage",
+      inputs: {
+        image: images[k],
+      },
+    };
+    let frameIdx;
+    if (k === 0) {
+      frameIdx = 0;
+    } else if (k === count - 1) {
+      frameIdx = -1;
+    } else {
+      frameIdx = Math.max(1, Math.min(frameCount - 2, Math.round((k / (count - 1)) * (frameCount - 1))));
+    }
+    workflow[guideId] = {
+      class_type: "LTXVAddGuide",
+      inputs: {
+        positive: prevPositive,
+        negative: prevNegative,
+        vae: ["1", 2],
+        latent: prevLatent,
+        image: [loadId, 0],
+        frame_idx: frameIdx,
+        strength,
+      },
+    };
+    prevPositive = [guideId, 0];
+    prevNegative = [guideId, 1];
+    prevLatent = [guideId, 2];
+  }
+
+  const samplerSelectId = String(nextId++);
+  const sigmasId = String(nextId++);
+  const samplerCustomId = String(nextId++);
+  const cropId = String(nextId++);
+  const decodeId = String(nextId++);
+  const previewId = String(nextId++);
+
+  workflow[samplerSelectId] = {
+    class_type: "KSamplerSelect",
+    inputs: {
+      sampler_name: "euler",
+    },
+  };
+
+  workflow[sigmasId] = normalizedSteps === 8
+    ? {
+        class_type: "ManualSigmas",
+        inputs: {
+          sigmas: LTXV_DISTILLED_SIGMAS,
+        },
+      }
+    : {
+        class_type: "LTXVScheduler",
+        inputs: {
+          steps: normalizedSteps,
+          max_shift: 2.05,
+          base_shift: 0.95,
+          stretch: true,
+          terminal: 0.1,
+          latent: prevLatent,
+        },
+      };
+
+  workflow[samplerCustomId] = {
+    class_type: "SamplerCustom",
+    inputs: {
+      model: ["1", 0],
+      add_noise: true,
+      noise_seed: Number.isInteger(seed) ? seed : 42,
+      cfg: 1.0,
+      positive: prevPositive,
+      negative: prevNegative,
+      sampler: [samplerSelectId, 0],
+      sigmas: [sigmasId, 0],
+      latent_image: prevLatent,
+    },
+  };
+
+  workflow[cropId] = {
+    class_type: "LTXVCropGuides",
+    inputs: {
+      positive: prevPositive,
+      negative: prevNegative,
+      latent: [samplerCustomId, 0],
+    },
+  };
+
+  workflow[decodeId] = {
+    class_type: "VAEDecode",
+    inputs: {
+      samples: [cropId, 2],
+      vae: ["1", 2],
+    },
+  };
+
+  workflow[previewId] = {
+    class_type: "PreviewImage",
+    inputs: {
+      images: [decodeId, 0],
+    },
+  };
+
+  return { workflow, outputNodeId: previewId };
 }
