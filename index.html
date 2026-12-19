@@ -144,7 +144,7 @@
         <section class="c3d-cutout-step" id="c3d-cutout-step" aria-labelledby="c3d-cutout-title" hidden>
           <div class="c3d-cutout-head">
             <strong id="c3d-cutout-title">Step 1 of 2 · AI background-removal cutouts</strong>
-            <p class="c3d-cutout-note">Check each cutout below before Hunyuan3D runs. Click <strong>Touch up</strong> on any view to open the large touch-up editor, where you can zoom in, <strong>Erase</strong> leftover background, <strong>Add back</strong> clipped details, and <strong>Undo</strong> (Ctrl+Z) before continuing. The 3D build will use these exact cutouts.</p>
+            <p class="c3d-cutout-note">Check each cutout below before Hunyuan3D runs. Click <strong>Touch up</strong> on any view to open the large touch-up editor, where you can zoom in, <strong>Erase</strong> leftover background, <strong>Add back</strong> clipped details, and <strong>Undo</strong> (Ctrl+Z) before continuing. <strong>Highlight specks</strong> shows faint light-gray leftovers in magenta (display only), and <strong>Clean faint specks</strong> turns them white. The 3D build will use these exact cutouts.</p>
           </div>
           <div class="c3d-touchup-editor" id="c3d-touchup-editor" hidden>
             <div class="c3d-touchup-bar" id="c3d-touchup-bar">
@@ -165,6 +165,11 @@
                 <button type="button" id="c3d-zoom-in-btn" class="btn small ghost" aria-label="Zoom in">+</button>
                 <button type="button" id="c3d-zoom-fit-btn" class="btn small ghost">Fit</button>
                 <button type="button" id="c3d-pan-btn" class="btn small ghost" aria-pressed="false" title="Drag to move around when zoomed (or hold Space and drag, or middle-mouse drag)">Pan</button>
+              </div>
+              <div class="c3d-touchup-specks" role="group" aria-label="Faint specks">
+                <button type="button" id="c3d-highlight-specks-btn" class="btn small ghost" aria-pressed="false" title="View only: show pure-white background as dark slate and faint near-white leftovers (light-gray grid lines, halos) in bright magenta. The cutout sent to Hunyuan3D is never changed.">Highlight specks</button>
+                <button type="button" id="c3d-clean-specks-btn" class="btn small ghost" title="Turn faint near-white leftovers connected to the white background, and any extremely faint pixels, to pure white. Undo (Ctrl+Z) reverts it.">Clean faint specks</button>
+                <span class="c3d-specks-status" id="c3d-specks-status" role="status" aria-live="polite"></span>
               </div>
               <button type="button" id="c3d-brush-undo-btn" class="btn small ghost" disabled title="Undo last touch-up (Ctrl+Z)">Undo</button>
               <button type="button" id="c3d-brush-reset-btn" class="btn small ghost">Reset view</button>

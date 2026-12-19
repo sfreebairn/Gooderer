@@ -107,6 +107,9 @@ const c3dBrushSizeInput = document.querySelector("#c3d-brush-size");
 const c3dBrushSizeValue = document.querySelector("#c3d-brush-size-value");
 const c3dBrushResetBtn = document.querySelector("#c3d-brush-reset-btn");
 const c3dBrushDoneBtn = document.querySelector("#c3d-brush-done-btn");
+const c3dHighlightSpecksBtn = document.querySelector("#c3d-highlight-specks-btn");
+const c3dCleanSpecksBtn = document.querySelector("#c3d-clean-specks-btn");
+const c3dSpecksStatus = document.querySelector("#c3d-specks-status");
 const c3dCutoutContinueBtn = document.querySelector("#c3d-cutout-continue-btn");
 const c3dCutoutOriginalsBtn = document.querySelector("#c3d-cutout-originals-btn");
 const c3dCutoutCancelBtn = document.querySelector("#c3d-cutout-cancel-btn");
@@ -1948,9 +1951,143 @@ function syncCutoutThumbnail(view) {
   const current = snapshotCutoutView(view);
   view.dirty = !imageDataEquals(current, view.initialSnapshot);
   view.editedBadge.hidden = !view.dirty;
-  if (c3dCutoutPreview?.activeView === view.viewName && c3dTouchupCanvas) {
-    c3dTouchupCanvas.getContext("2d").putImageData(current, 0, 0);
+  if (c3dCutoutPreview?.activeView === view.viewName) renderCutoutEditorDisplay(current);
+}
+
+// ---------- faint specks: display-only highlight + one-click cleanup ----------
+// The per-view canvas (view.canvas) is always the real cutout: pure white
+// background plus subject pixels. Continue to 3D build exports view.canvas, so
+// the highlight colours below are only ever drawn on the editor display canvas
+// (#c3d-touchup-canvas) and can never reach Hunyuan3D.
+const C3D_SPECK_PURE_WHITE_MIN = 254;     // r, g and b all >= 254 => pure white background
+const C3D_SPECK_HIGHLIGHT_MIN = 210;      // min(r,g,b) >= 210 (not pure white) => faint speck, shown magenta
+const C3D_SPECK_FLOOD_MIN = 228;          // clean: faint pixels reachable from the white background
+const C3D_SPECK_EXTREME_MIN = 248;        // clean: extremely faint pixels anywhere
+const C3D_SPECK_DARK_BG = [22, 26, 36];   // #161a24
+const C3D_SPECK_MAGENTA = [255, 43, 214]; // #ff2bd6
+
+function highlightSpecksOn() {
+  return Boolean(c3dCutoutPreview?.highlightSpecks);
+}
+
+function isPureWhitePixel(d, i) {
+  return d[i] >= C3D_SPECK_PURE_WHITE_MIN && d[i + 1] >= C3D_SPECK_PURE_WHITE_MIN && d[i + 2] >= C3D_SPECK_PURE_WHITE_MIN;
+}
+
+// Draws a cutout snapshot onto the editor display canvas, applying the
+// high-contrast speck view when Highlight specks is on.
+function renderCutoutEditorDisplay(snapshot = null) {
+  if (!c3dTouchupCanvas) return;
+  const view = activeCutoutView();
+  if (!snapshot) {
+    if (!view) return;
+    snapshot = snapshotCutoutView(view);
   }
+  const ctx = c3dTouchupCanvas.getContext("2d");
+  if (!highlightSpecksOn()) {
+    ctx.putImageData(snapshot, 0, 0);
+    return;
+  }
+  const src = snapshot.data;
+  const out = ctx.createImageData(snapshot.width, snapshot.height);
+  const dst = out.data;
+  for (let i = 0; i < src.length; i += 4) {
+    const r = src[i], g = src[i + 1], b = src[i + 2];
+    if (r >= C3D_SPECK_PURE_WHITE_MIN && g >= C3D_SPECK_PURE_WHITE_MIN && b >= C3D_SPECK_PURE_WHITE_MIN) {
+      dst[i] = C3D_SPECK_DARK_BG[0]; dst[i + 1] = C3D_SPECK_DARK_BG[1]; dst[i + 2] = C3D_SPECK_DARK_BG[2];
+    } else if (Math.min(r, g, b) >= C3D_SPECK_HIGHLIGHT_MIN) {
+      dst[i] = C3D_SPECK_MAGENTA[0]; dst[i + 1] = C3D_SPECK_MAGENTA[1]; dst[i + 2] = C3D_SPECK_MAGENTA[2];
+    } else {
+      dst[i] = r; dst[i + 1] = g; dst[i + 2] = b;
+    }
+    dst[i + 3] = 255;
+  }
+  ctx.putImageData(out, 0, 0);
+}
+
+function setSpecksStatus(text) {
+  if (c3dSpecksStatus) c3dSpecksStatus.textContent = text || "";
+}
+
+function setHighlightSpecks(on) {
+  if (!c3dCutoutPreview) return;
+  c3dCutoutPreview.highlightSpecks = Boolean(on);
+  c3dHighlightSpecksBtn?.classList.toggle("is-active", c3dCutoutPreview.highlightSpecks);
+  c3dHighlightSpecksBtn?.setAttribute("aria-pressed", String(c3dCutoutPreview.highlightSpecks));
+  c3dTouchupCanvas?.classList.toggle("is-highlight-specks", c3dCutoutPreview.highlightSpecks);
+  renderCutoutEditorDisplay();
+}
+
+// Cleans faint near-white background residue on one view's real cutout canvas.
+// Pass 1: flood-fill (8-connected) from pure-white pixels and the image borders
+//   into faint near-white pixels (min channel >= 228), so leftovers connected
+//   to the outer background go white while bright highlights enclosed by the
+//   subject (a bright shirt or pitcher highlight) are protected.
+// Pass 2: snap any extremely faint pixel (min channel >= 248) to white.
+// Returns the number of pixels changed.
+function cleanFaintSpecksOnView(view) {
+  const size = C3D_CUTOUT_CANVAS_SIZE;
+  const image = snapshotCutoutView(view);
+  const d = image.data;
+  const total = size * size;
+  const reached = new Uint8Array(total); // background region (pure white or connected faint)
+  const queue = new Int32Array(total);
+  let head = 0, tail = 0;
+  const minChannel = (p) => { const i = p * 4; return Math.min(d[i], d[i + 1], d[i + 2]); };
+
+  for (let p = 0; p < total; p += 1) {
+    if (isPureWhitePixel(d, p * 4)) { reached[p] = 1; queue[tail++] = p; }
+  }
+  // Border seeds: a faint pixel touching the image edge is outer background.
+  for (let k = 0; k < size; k += 1) {
+    for (const p of [k, (size - 1) * size + k, k * size, k * size + size - 1]) {
+      if (!reached[p] && minChannel(p) >= C3D_SPECK_FLOOD_MIN) { reached[p] = 1; queue[tail++] = p; }
+    }
+  }
+  while (head < tail) {
+    const p = queue[head++];
+    const x = p % size, y = (p - x) / size;
+    for (let dy = -1; dy <= 1; dy += 1) {
+      const ny = y + dy;
+      if (ny < 0 || ny >= size) continue;
+      for (let dx = -1; dx <= 1; dx += 1) {
+        const nx = x + dx;
+        if ((dx === 0 && dy === 0) || nx < 0 || nx >= size) continue;
+        const q = ny * size + nx;
+        if (reached[q] || minChannel(q) < C3D_SPECK_FLOOD_MIN) continue;
+        reached[q] = 1;
+        queue[tail++] = q;
+      }
+    }
+  }
+
+  let changed = 0;
+  for (let p = 0; p < total; p += 1) {
+    const i = p * 4;
+    const alreadyWhite = d[i] === 255 && d[i + 1] === 255 && d[i + 2] === 255;
+    if (alreadyWhite) { d[i + 3] = 255; continue; }
+    if (reached[p] || minChannel(p) >= C3D_SPECK_EXTREME_MIN) {
+      d[i] = 255; d[i + 1] = 255; d[i + 2] = 255; d[i + 3] = 255;
+      changed += 1;
+    }
+  }
+  if (changed) view.ctx.putImageData(image, 0, 0);
+  return changed;
+}
+
+function cleanFaintSpecks() {
+  const view = activeCutoutView();
+  if (!view || !c3dCutoutPreview) return;
+  pushCutoutUndo(view); // so Ctrl+Z / Undo reverts the cleanup
+  const changed = cleanFaintSpecksOnView(view);
+  if (!changed) view.undoStack.pop(); // nothing changed: drop the unused snapshot
+  syncCutoutThumbnail(view);
+  updateCutoutUndoButton();
+  const label = C3D_VIEW_LABELS[view.viewName];
+  setSpecksStatus(changed
+    ? label + ": cleaned " + changed.toLocaleString() + " faint pixel" + (changed === 1 ? "" : "s")
+    : label + ": no faint specks found");
+  if (changed) logEvent("info", "Character 3D touch-up: Clean faint specks on " + label + " turned " + changed.toLocaleString() + " faint pixel(s) to white.");
 }
 
 function updateCutoutUndoButton() {
@@ -2188,8 +2325,9 @@ function setCutoutTouchupView(viewName) {
     if (c3dBrushResetBtn) c3dBrushResetBtn.textContent = `Reset ${C3D_VIEW_LABELS[resolved]}`;
     if (c3dTouchupCanvas) {
       c3dTouchupCanvas.setAttribute("aria-label", `${C3D_VIEW_LABELS[resolved]} view touch-up editor`);
-      c3dTouchupCanvas.getContext("2d").putImageData(snapshotCutoutView(view), 0, 0);
+      renderCutoutEditorDisplay(snapshotCutoutView(view));
     }
+    setSpecksStatus("");
     if (c3dTouchupFallback) c3dTouchupFallback.hidden = view.hasAlignedOriginal;
     applyCutoutZoomLayout();
     updateCutoutUndoButton();
@@ -2364,7 +2502,10 @@ async function showCutoutPreview(originalBlobs, cutouts) {
     panMode: false,
     spaceDown: false,
     parked: false,
+    highlightSpecks: false,
   };
+  setHighlightSpecks(false);
+  setSpecksStatus("");
   updateReturnToTouchupButtons();
   setCutoutTouchupMode("erase");
   setCutoutPanMode(false);
@@ -2745,6 +2886,10 @@ c3dBrushResetBtn?.addEventListener("click", () => {
 });
 c3dBrushDoneBtn?.addEventListener("click", () => setCutoutTouchupView(null));
 c3dBrushUndoBtn?.addEventListener("click", () => undoCutoutTouchup());
+c3dHighlightSpecksBtn?.addEventListener("click", () => {
+  if (c3dCutoutPreview) setHighlightSpecks(!c3dCutoutPreview.highlightSpecks);
+});
+c3dCleanSpecksBtn?.addEventListener("click", () => cleanFaintSpecks());
 c3dZoomOutBtn?.addEventListener("click", () => {
   if (c3dCutoutPreview) setCutoutZoom((c3dCutoutPreview.zoom || 1) / C3D_ZOOM_STEP);
 });

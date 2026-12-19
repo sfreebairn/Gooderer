@@ -1152,3 +1152,26 @@ details[open] > summary .collapse-title::before { transform: rotate(90deg); }
 }
 #c3d-return-touchup-btn[hidden],
 #viewer3d-return-touchup-btn[hidden] { display: none; }
+
+/* Faint-speck tools in the Step 1 touch-up editor. */
+.c3d-touchup-specks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#c3d-highlight-specks-btn.is-active {
+  background: #ff2bd6;
+  border-color: #ff2bd6;
+  color: #161a24;
+}
+.c3d-touchup-canvas.is-highlight-specks {
+  outline: 2px solid #ff2bd6;
+  outline-offset: -2px;
+}
+.c3d-specks-status {
+  font-size: 12px;
+  color: #c9bfb0;
+  opacity: 0.9;
+}
+.c3d-specks-status:empty { display: none; }
