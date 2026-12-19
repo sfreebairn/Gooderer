@@ -2,7 +2,7 @@
 
 Gooderer ("make old videos gooder") is a local-first tool for upgrading old video: starting from still frames and AI-generated motion, and growing toward replacing the characters, props, backgrounds, and voices in full video clips.
 
-This roadmap lays out the project as nine small, testable iterations. Each iteration builds on the one before it, and each is tracked by a GitHub milestone.
+This roadmap lays out the project as small, testable iterations numbered 1 through 9, plus Iteration 4b between Iterations 4 and 5. Each iteration builds on the one before it, and each is tracked by a GitHub milestone.
 
 ## Vision and principles
 
@@ -20,6 +20,7 @@ This roadmap lays out the project as nine small, testable iterations. Each itera
 | 3a | Character 3D sculpting and cutout editor | Done | [#14](https://github.com/sfreebairn/Gooderer/pull/14), [#15](https://github.com/sfreebairn/Gooderer/pull/15) | [Milestone 3](https://github.com/sfreebairn/Gooderer/milestone/3) | — |
 | 3b | 3D-to-video, local texturing, and continuous LTX | In progress | [#16](https://github.com/sfreebairn/Gooderer/pull/16) merged, [#17](https://github.com/sfreebairn/Gooderer/pull/17) draft | [Milestone 4](https://github.com/sfreebairn/Gooderer/milestone/4) | — |
 | 4 | Scene asset swap (frames) | Planned | — | [Milestone 5](https://github.com/sfreebairn/Gooderer/milestone/5) | [#18](https://github.com/sfreebairn/Gooderer/issues/18), [#19](https://github.com/sfreebairn/Gooderer/issues/19) |
+| 4b | LAN and mobile access (phone or tablet over home Wi-Fi or Tailscale) | Planned | — | [Milestone 11](https://github.com/sfreebairn/Gooderer/milestone/11) | [#31](https://github.com/sfreebairn/Gooderer/issues/31), [#32](https://github.com/sfreebairn/Gooderer/issues/32) |
 | 5 | Single-scene video clip upgrade | Planned | — | [Milestone 6](https://github.com/sfreebairn/Gooderer/milestone/6) | [#20](https://github.com/sfreebairn/Gooderer/issues/20), [#21](https://github.com/sfreebairn/Gooderer/issues/21) |
 | 6 | Multi-scene full video pipeline | Planned | — | [Milestone 7](https://github.com/sfreebairn/Gooderer/milestone/7) | [#22](https://github.com/sfreebairn/Gooderer/issues/22), [#23](https://github.com/sfreebairn/Gooderer/issues/23) |
 | 7 | Preserve original audio | Planned | — | [Milestone 8](https://github.com/sfreebairn/Gooderer/milestone/8) | [#24](https://github.com/sfreebairn/Gooderer/issues/24), [#25](https://github.com/sfreebairn/Gooderer/issues/25) |
@@ -52,6 +53,13 @@ Replace assets in uploaded scene frames.
 
 - [#18](https://github.com/sfreebairn/Gooderer/issues/18): Clean background plate extraction and local inpainting. Mask out old characters and props with BiRefNet, inpaint the background behind them locally, and optionally restyle or upscale the background.
 - [#19](https://github.com/sfreebairn/Gooderer/issues/19): Interactive 3D/2D asset staging and LTX scene harmonization. Place, scale, and rotate upgraded .glb characters and replacement props on the clean plate, export the composited keyframes, and run a local LTX pass so lighting and shadows blend.
+
+### Iteration 4b: LAN and mobile access (planned)
+
+Use Gooderer from a phone or tablet. The PC keeps doing all the work; the phone just opens Gooderer in its browser over home Wi-Fi, or from anywhere through a private Tailscale connection.
+
+- [#31](https://github.com/sfreebairn/Gooderer/issues/31): Same-origin `/comfy/` proxy and opt-in LAN bind in local server. Proxy ComfyUI HTTP and WebSocket traffic through Gooderer's local server (`start.ps1`) so the phone only connects to one URL while ComfyUI stays bound to `127.0.0.1`, add an opt-in LAN startup flag with Windows Firewall and Tailscale HTTPS instructions, and default the UI to the same-origin proxy when opened from another device.
+- [#32](https://github.com/sfreebairn/Gooderer/issues/32): Mobile-friendly touch layout and non-HTTPS video export fallback. Make the 3D viewer (orbit and pinch-zoom), the cutout touch-up brush, and Order reordering work with touch on phone screens, and handle mobile WebCodecs / secure-context limits on video export with Tailscale HTTPS guidance or a local server-side FFmpeg fallback.
 
 ### Iteration 5: Single-scene video clip upgrade (planned)
 
