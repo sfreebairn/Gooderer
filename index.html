@@ -140,6 +140,18 @@
           </label>
           <button type="button" id="c3d-build-btn" class="btn primary" disabled>Build 3D model (.glb)</button>
         </div>
+        <section class="c3d-cutout-step" id="c3d-cutout-step" aria-labelledby="c3d-cutout-title" hidden>
+          <div class="c3d-cutout-head">
+            <strong id="c3d-cutout-title">Step 1 of 2 · AI background-removal cutouts</strong>
+            <p class="c3d-cutout-note">Check each cutout below before Hunyuan3D runs. The dark checkered frame shows the white cutout edges, so missing limbs, heads, or over-cropping are easy to spot. The 3D build will use exactly these cutouts.</p>
+          </div>
+          <div class="c3d-cutout-grid" id="c3d-cutout-grid"></div>
+          <div class="c3d-cutout-actions">
+            <button type="button" id="c3d-cutout-continue-btn" class="btn primary">Continue to 3D build</button>
+            <button type="button" id="c3d-cutout-originals-btn" class="btn">Build with originals (skip cutout)</button>
+            <button type="button" id="c3d-cutout-cancel-btn" class="btn ghost">Cancel</button>
+          </div>
+        </section>
       </div>
     </details>
 

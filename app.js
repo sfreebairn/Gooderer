@@ -15,6 +15,7 @@ import {
   CHARACTER_3D_VIEWS,
   LocalCharacter3dProvider,
   prepareViewImageCanvas,
+  runBackgroundRemovalPreview,
 } from "./local-character-3d.js";
 import { GlbViewer } from "./glb-viewer.js";
 
@@ -81,6 +82,11 @@ const c3dSlotUploads = { front: null, left: null, back: null, right: null }; // 
 const c3dQualityInput = document.querySelector("#c3d-quality");
 const c3dRemoveBgInput = document.querySelector("#c3d-remove-bg");
 const c3dBuildBtn = document.querySelector("#c3d-build-btn");
+const c3dCutoutStep = document.querySelector("#c3d-cutout-step");
+const c3dCutoutGrid = document.querySelector("#c3d-cutout-grid");
+const c3dCutoutContinueBtn = document.querySelector("#c3d-cutout-continue-btn");
+const c3dCutoutOriginalsBtn = document.querySelector("#c3d-cutout-originals-btn");
+const c3dCutoutCancelBtn = document.querySelector("#c3d-cutout-cancel-btn");
 const viewer3dPanel = document.querySelector("#viewer3d-panel");
 const viewer3dMeta = document.querySelector("#viewer3d-meta");
 const viewer3dCanvas = document.querySelector("#viewer3d-canvas");
@@ -1561,7 +1567,22 @@ function selectedFrameLabel() {
     : "Selected frame";
 }
 
+let c3dLastClipSignature = null;
+
+function dismissCutoutPreviewForInputChange() {
+  if (!c3dCutoutPreview) return;
+  dismissCutoutPreview();
+  setStatus("Cutout preview cleared because the angle images changed. Click Build 3D model to preview again.");
+}
+
 function syncCharacter3dViewSelects() {
+  // Clip frames changed (added, removed, reordered, or a new selection): a paused
+  // cutout preview may no longer match what the slots resolve to.
+  const signature = `${selectedId || ""}|${items.map((item) => item.id).join(",")}`;
+  if (c3dLastClipSignature !== null && signature !== c3dLastClipSignature) {
+    dismissCutoutPreviewForInputChange();
+  }
+  c3dLastClipSignature = signature;
   const ids = new Set(items.map((item) => item.id));
   for (const viewName of CHARACTER_3D_VIEWS) {
     const select = c3dViewInputs[viewName];
@@ -1668,6 +1689,7 @@ async function setCharacter3dSlotUpload(viewName, file) {
     logEvent("warn", `Character 3D: could not read ${file.name} for the ${viewName} slot.`);
     return;
   }
+  dismissCutoutPreviewForInputChange();
   clearCharacter3dSlotUpload(viewName, { resync: false });
   const url = URL.createObjectURL(file);
   c3dSlotUploads[viewName] = { file, url, name: file.name };
@@ -1686,6 +1708,7 @@ async function setCharacter3dSlotUpload(viewName, file) {
 for (const viewName of CHARACTER_3D_VIEWS) {
   const slot = c3dSlots[viewName];
   c3dViewInputs[viewName]?.addEventListener("change", () => {
+    dismissCutoutPreviewForInputChange();
     const val = c3dViewInputs[viewName].value;
     if (val !== "__upload__" && c3dSlotUploads[viewName]) {
       clearCharacter3dSlotUpload(viewName);
@@ -1701,6 +1724,7 @@ for (const viewName of CHARACTER_3D_VIEWS) {
     if (file) await setCharacter3dSlotUpload(viewName, file);
   });
   slot.clearBtn?.addEventListener("click", () => {
+    dismissCutoutPreviewForInputChange();
     clearCharacter3dSlotUpload(viewName, { resync: false });
     if (c3dViewInputs[viewName]) c3dViewInputs[viewName].value = "";
     syncCharacter3dViewSelects();
@@ -1801,9 +1825,144 @@ function showGeneratedGlb(result, suggestedFilename) {
   viewer3dPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
+// Step 1 cutout preview waiting for Continue / Build with originals / Cancel.
+let c3dCutoutPreview = null; // { originalBlobs, cutoutBlobs, urls: string[] }
+
+const C3D_VIEW_LABELS = { front: "Front", left: "Left", back: "Back", right: "Right" };
+
+function dismissCutoutPreview() {
+  if (c3dCutoutPreview) {
+    for (const url of c3dCutoutPreview.urls) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    }
+    c3dCutoutPreview = null;
+  }
+  c3dCutoutGrid?.replaceChildren();
+  if (c3dCutoutStep) c3dCutoutStep.hidden = true;
+}
+
+function showCutoutPreview(originalBlobs, cutouts) {
+  dismissCutoutPreview();
+  const cutoutBlobs = {};
+  const urls = [];
+  for (const viewName of CHARACTER_3D_VIEWS) {
+    const cutout = cutouts?.[viewName];
+    if (!cutout?.blob) continue;
+    cutoutBlobs[viewName] = cutout.blob;
+    if (!c3dCutoutGrid) continue;
+    const url = URL.createObjectURL(cutout.blob);
+    urls.push(url);
+    const card = document.createElement("figure");
+    card.className = "c3d-cutout-card";
+    const frame = document.createElement("div");
+    frame.className = "c3d-cutout-frame";
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = `${C3D_VIEW_LABELS[viewName]} view after AI background removal`;
+    frame.append(img);
+    const label = document.createElement("figcaption");
+    label.className = "c3d-cutout-label";
+    label.textContent = C3D_VIEW_LABELS[viewName];
+    card.append(frame, label);
+    c3dCutoutGrid.append(card);
+  }
+  c3dCutoutPreview = { originalBlobs, cutoutBlobs, urls };
+  if (c3dCutoutStep) {
+    c3dCutoutStep.hidden = false;
+    c3dCutoutStep.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+}
+
+async function prepareCharacter3dViewBlobs(viewSources, currentJob) {
+  const cleanup = cleanupSettings();
+  let cleanedCanvases = null;
+  const usesClipFrames = Object.values(viewSources).some((v) => v.kind === "clip");
+  if (usesClipFrames && items.length && cleanupActive(cleanup)) {
+    setStatus("Applying frame cleanup to character views…");
+    const { width, height } = outputSize();
+    const processed = await getCleanedFrames(width, height, cleanup);
+    if (currentJob !== jobId) return null;
+    cleanedCanvases = processed?.canvases || null;
+  }
+
+  const viewBlobs = {};
+  for (const viewName of CHARACTER_3D_VIEWS) {
+    const source = viewSources[viewName];
+    if (!source) continue;
+    setStatus(`Preparing ${viewName} view…`);
+    const idx = source.kind === "clip" ? items.findIndex((entry) => entry.id === source.item.id) : -1;
+    const cleanedCanvas = cleanedCanvases && idx >= 0 ? cleanedCanvases[idx] : null;
+    let preparedCanvas;
+    if (cleanedCanvas) {
+      preparedCanvas = prepareViewImageCanvas(cleanedCanvas, { size: 512, removeSolidBackground: false });
+    } else {
+      const bitmap = await createImageBitmap(source.kind === "clip" ? source.item.file : source.file);
+      try {
+        preparedCanvas = prepareViewImageCanvas(bitmap, { size: 512, removeSolidBackground: false });
+      } finally {
+        bitmap.close();
+      }
+    }
+    if (currentJob !== jobId) return null;
+    viewBlobs[viewName] = await canvasToPngBlob(preparedCanvas);
+  }
+  return viewBlobs;
+}
+
+// Runs Hunyuan3D. `inputLabel` is only used for the log.
+async function runCharacter3dBuild(viewBlobs, { removeBackground, currentJob, inputLabel }) {
+  const quality = c3dQualityInput?.value === "detail" ? "detail" : "fast";
+  const glbFilename = normalizeGlbFilename(filenameInput.value);
+  const provider = new LocalCharacter3dProvider({
+    address: comfyAddressInput.value,
+    onLog: logEvent,
+  });
+  activeProvider = provider;
+  logEvent("info", "Character 3D: starting Hunyuan3D-2mv build.", {
+    quality,
+    removeBackground: Boolean(removeBackground),
+    input: inputLabel,
+    views: Object.keys(viewBlobs),
+  });
+
+  const result = await provider.generateGlb(
+    viewBlobs,
+    {
+      quality,
+      removeBackground,
+      onProgress: (fraction) => {
+        if (currentJob === jobId) setProgress(fraction, 1);
+      },
+    },
+    (message) => {
+      if (currentJob === jobId) setStatus(message);
+    },
+  );
+
+  if (currentJob !== jobId) {
+    logEvent("warn", "Character 3D build was canceled.");
+    return;
+  }
+
+  setProgress(1, 1);
+  setStatus(`3D model ready (${formatBytes(result.blob.size)}) — spin below or click Save .glb.`);
+  logEvent("info", `Character 3D finished: ${result.filename} (${formatBytes(result.blob.size)}).`, {
+    checkpoint: result.checkpoint,
+    views: result.views,
+    preset: result.preset.label,
+    input: inputLabel,
+  });
+  showGeneratedGlb(result, glbFilename);
+}
+
 async function buildCharacter3d() {
   if (busy) return;
   stopPreview();
+  dismissCutoutPreview();
 
   const viewSources = {};
   for (const viewName of CHARACTER_3D_VIEWS) {
@@ -1818,7 +1977,6 @@ async function buildCharacter3d() {
   const quality = c3dQualityInput?.value === "detail" ? "detail" : "fast";
   const removeBackground = c3dRemoveBgInput ? Boolean(c3dRemoveBgInput.checked) : true;
   const cleanup = cleanupSettings();
-  const glbFilename = normalizeGlbFilename(filenameInput.value);
 
   const currentJob = ++jobId;
   busy = true;
@@ -1829,76 +1987,48 @@ async function buildCharacter3d() {
     views: Object.fromEntries(Object.entries(viewSources).map(([k, v]) => [k, `${v.name} (${v.kind === "upload" ? "uploaded" : "clip"})`])),
     quality,
     autoRemoveBackgroundAi: removeBackground,
+    cutoutPreviewStep: removeBackground,
     cleanup: describeCleanupSettings(cleanup),
     comfyAddress: comfyAddressInput.value,
   });
 
   try {
-    let cleanedCanvases = null;
-    const usesClipFrames = Object.values(viewSources).some((v) => v.kind === "clip");
-    if (usesClipFrames && items.length && cleanupActive(cleanup)) {
-      setStatus("Applying frame cleanup to character views…");
-      const { width, height } = outputSize();
-      const processed = await getCleanedFrames(width, height, cleanup);
-      if (currentJob !== jobId) return;
-      cleanedCanvases = processed?.canvases || null;
-    }
+    const viewBlobs = await prepareCharacter3dViewBlobs(viewSources, currentJob);
+    if (!viewBlobs || currentJob !== jobId) return;
 
-    const viewBlobs = {};
-    for (const viewName of CHARACTER_3D_VIEWS) {
-      const source = viewSources[viewName];
-      if (!source) continue;
-      setStatus(`Preparing ${viewName} view…`);
-      const idx = source.kind === "clip" ? items.findIndex((entry) => entry.id === source.item.id) : -1;
-      const cleanedCanvas = cleanedCanvases && idx >= 0 ? cleanedCanvases[idx] : null;
-      let preparedCanvas;
-      if (cleanedCanvas) {
-        preparedCanvas = prepareViewImageCanvas(cleanedCanvas, { size: 512, removeSolidBackground: false });
-      } else {
-        const bitmap = await createImageBitmap(source.kind === "clip" ? source.item.file : source.file);
-        try {
-          preparedCanvas = prepareViewImageCanvas(bitmap, { size: 512, removeSolidBackground: false });
-        } finally {
-          bitmap.close();
-        }
-      }
-      if (currentJob !== jobId) return;
-      viewBlobs[viewName] = await canvasToPngBlob(preparedCanvas);
-    }
-
-    const provider = new LocalCharacter3dProvider({
-      address: comfyAddressInput.value,
-      onLog: logEvent,
-    });
-    activeProvider = provider;
-
-    const result = await provider.generateGlb(
-      viewBlobs,
-      {
-        quality,
-        removeBackground,
+    if (removeBackground) {
+      // Step 1: CPU-only AI background removal, then pause for review.
+      const preview = await runBackgroundRemovalPreview({
+        address: comfyAddressInput.value,
+        views: viewBlobs,
+        onProvider: (provider) => {
+          if (currentJob === jobId) activeProvider = provider;
+        },
         onProgress: (fraction) => {
           if (currentJob === jobId) setProgress(fraction, 1);
         },
-      },
-      (message) => {
-        if (currentJob === jobId) setStatus(message);
-      },
-    );
-
-    if (currentJob !== jobId) {
-      logEvent("warn", "Character 3D build was canceled.");
+        onStatus: (message) => {
+          if (currentJob === jobId) setStatus(message);
+        },
+      });
+      if (currentJob !== jobId) {
+        logEvent("warn", "Character 3D cutout preview was canceled.");
+        return;
+      }
+      showCutoutPreview(viewBlobs, preview.cutouts);
+      setStatus("Step 1 done — review the cutouts below, then Continue to 3D build, build with the originals, or Cancel.");
+      logEvent("info", "Character 3D paused after Step 1 (cutout preview). Waiting for Continue, originals, or Cancel.", {
+        promptId: preview.promptId,
+        views: Object.keys(preview.cutouts),
+      });
       return;
     }
 
-    setProgress(1, 1);
-    setStatus(`3D model ready (${formatBytes(result.blob.size)}) — spin below or click Save .glb.`);
-    logEvent("info", `Character 3D finished: ${result.filename} (${formatBytes(result.blob.size)}).`, {
-      checkpoint: result.checkpoint,
-      views: result.views,
-      preset: result.preset.label,
+    await runCharacter3dBuild(viewBlobs, {
+      removeBackground: false,
+      currentJob,
+      inputLabel: "original views (AI background removal off)",
     });
-    showGeneratedGlb(result, glbFilename);
   } catch (error) {
     if (currentJob === jobId) {
       const message = error instanceof Error ? error.message : String(error || "3D generation failed.");
@@ -1916,12 +2046,63 @@ async function buildCharacter3d() {
   }
 }
 
+async function continueCharacter3dFromCutouts(useCutouts) {
+  if (busy || !c3dCutoutPreview) return;
+  const pending = c3dCutoutPreview;
+  const viewBlobs = useCutouts ? pending.cutoutBlobs : pending.originalBlobs;
+  dismissCutoutPreview();
+  stopPreview();
+
+  const currentJob = ++jobId;
+  busy = true;
+  updateButtons();
+  setProgress(0, 1);
+  setStatus(useCutouts
+    ? "Step 2: building the 3D model from the approved cutouts…"
+    : "Step 2: building the 3D model from the original views (cutouts skipped)…");
+
+  try {
+    await runCharacter3dBuild(viewBlobs, {
+      removeBackground: false,
+      currentJob,
+      inputLabel: useCutouts ? "approved Step 1 cutouts" : "original views (cutouts skipped)",
+    });
+  } catch (error) {
+    if (currentJob === jobId) {
+      const message = error instanceof Error ? error.message : String(error || "3D generation failed.");
+      logEvent("error", "Character 3D build failed.", error instanceof Error ? (error.stack || message) : message);
+      setStatus(`3D build failed: ${message.split("\n")[0]} See the Log below for details.`, true);
+      revealLog();
+    }
+  } finally {
+    if (currentJob === jobId) {
+      activeProvider = null;
+      busy = false;
+      clearProgress();
+      updateButtons();
+    }
+  }
+}
+
+c3dCutoutContinueBtn?.addEventListener("click", () => continueCharacter3dFromCutouts(true));
+c3dCutoutOriginalsBtn?.addEventListener("click", () => continueCharacter3dFromCutouts(false));
+c3dCutoutCancelBtn?.addEventListener("click", () => {
+  if (!c3dCutoutPreview) return;
+  dismissCutoutPreview();
+  logEvent("info", "Character 3D cutout preview canceled; nothing was built.");
+  setStatus("Cutout preview canceled. Adjust the angle images or click Build 3D model to start again.");
+});
+
 c3dBuildBtn?.addEventListener("click", buildCharacter3d);
 c3dQualityInput?.addEventListener("change", () => {
   writeStored(C3D_QUALITY_KEY, c3dQualityInput.value === "detail" ? "detail" : "fast");
 });
 c3dRemoveBgInput?.addEventListener("change", () => {
   writeStored(C3D_REMOVE_BG_KEY, c3dRemoveBgInput.checked ? "1" : "0");
+  if (!c3dRemoveBgInput.checked && c3dCutoutPreview) {
+    dismissCutoutPreview();
+    setStatus("Cutout preview cleared because Auto-remove background (AI) was turned off.");
+  }
 });
 viewer3dWireBtn?.addEventListener("click", () => {
   if (!glbViewer) return;

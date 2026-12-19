@@ -600,7 +600,7 @@ export class LocalCharacter3dProvider {
     return data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
   }
 
-  async waitForPromptResult(promptId, clientId, onProgress, onStatus, workflow = {}) {
+  async waitForPromptResult(promptId, clientId, onProgress, onStatus, workflow = {}, waitOptions = {}) {
     return new Promise((resolve, reject) => {
       let settled = false;
       let ws = null;
@@ -663,11 +663,16 @@ export class LocalCharacter3dProvider {
             finish(new Error(`ComfyUI 3D workflow failed: ${detail}`));
             return;
           }
-          const glbInfo = extractGlbOutputFromHistory(entry, "25");
-          if (glbInfo) {
-            finish(null, glbInfo);
+          const extract = typeof waitOptions.extract === "function" ? waitOptions.extract : null;
+          const found = extract ? extract(entry) : extractGlbOutputFromHistory(entry, "25");
+          if (found) {
+            finish(null, found);
           } else if (entry.status?.completed) {
-            finish(new Error("ComfyUI finished the 3D workflow, but SaveGLB did not return a .glb file."));
+            finish(new Error(
+              extract
+                ? (waitOptions.missingMessage || "ComfyUI finished, but the expected output was not returned.")
+                : "ComfyUI finished the 3D workflow, but SaveGLB did not return a .glb file.",
+            ));
           }
         } catch (err) {
           if (this.aborted) finish(err);
@@ -717,7 +722,7 @@ export class LocalCharacter3dProvider {
             const nodeType = msg.data?.node_type ? ` (${msg.data.node_type})` : "";
             finish(new Error(`ComfyUI error${nodeType}: ${detail}`));
           } else if (msg.type === "execution_interrupted" && msg.data?.prompt_id === promptId) {
-            finish(new Error("3D generation canceled."));
+            finish(new Error(waitOptions.canceledMessage || "3D generation canceled."));
           }
         });
       } catch {
@@ -832,4 +837,203 @@ export class LocalCharacter3dProvider {
       checkpoint: cap.ckptName,
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Step 1: AI background-removal (cutout) preview, before Hunyuan3D runs.
+// ---------------------------------------------------------------------------
+
+export const BG_REMOVE_SUBJECT_FILL = 0.8;
+export const BG_REMOVE_OUTPUT_SIZE = 512;
+
+/**
+ * Builds a minimal CPU-only ComfyUI graph that runs the AI background removal on
+ * each provided view and exposes the result through PreviewImage:
+ *   LoadImage -> GoodererRemoveBackground -> PreviewImage
+ * Returns { workflow, previewNodeByView } where previewNodeByView maps each view
+ * name (front/left/back/right) to its PreviewImage node id.
+ */
+export function createBackgroundRemovalPreviewWorkflow({ views } = {}) {
+  if (!views || typeof views !== "object" || !CHARACTER_3D_VIEWS.some((v) => Boolean(views[v]))) {
+    throw new Error("Cutout preview requires at least one view image (front, left, back, or right).");
+  }
+  const workflow = {};
+  const previewNodeByView = {};
+  let nextId = 1;
+  for (const viewName of CHARACTER_3D_VIEWS) {
+    const uploadedName = views[viewName];
+    if (!uploadedName) continue;
+    const loadId = String(nextId);
+    const bgId = String(nextId + 1);
+    const previewId = String(nextId + 2);
+    nextId += 3;
+    workflow[loadId] = {
+      class_type: "LoadImage",
+      inputs: { image: uploadedName },
+    };
+    workflow[bgId] = {
+      class_type: BG_REMOVE_NODE,
+      inputs: {
+        image: [loadId, 0],
+        subject_fill: BG_REMOVE_SUBJECT_FILL,
+        output_size: BG_REMOVE_OUTPUT_SIZE,
+      },
+    };
+    workflow[previewId] = {
+      class_type: "PreviewImage",
+      inputs: { images: [bgId, 0] },
+    };
+    previewNodeByView[viewName] = previewId;
+  }
+  return { workflow, previewNodeByView };
+}
+
+function parsePreviewImageItem(item) {
+  if (!item || typeof item !== "object" || typeof item.filename !== "string" || !item.filename) return null;
+  return {
+    filename: item.filename,
+    subfolder: item.subfolder || "",
+    type: item.type || "temp",
+  };
+}
+
+/**
+ * Reads the cutout preview images out of a ComfyUI /history entry.
+ * Returns { [viewName]: { filename, subfolder, type } } for every view whose
+ * PreviewImage node produced an image.
+ */
+export function extractPreviewOutputsFromHistory(historyEntry, previewNodeByView) {
+  const result = {};
+  const outputs = historyEntry?.outputs;
+  if (!outputs || typeof outputs !== "object" || !previewNodeByView) return result;
+  for (const viewName of CHARACTER_3D_VIEWS) {
+    const nodeId = previewNodeByView[viewName];
+    if (nodeId == null) continue;
+    const nodeOut = outputs[String(nodeId)];
+    const images = nodeOut?.images;
+    if (!Array.isArray(images)) continue;
+    for (const item of images) {
+      const parsed = parsePreviewImageItem(item);
+      if (parsed) {
+        result[viewName] = parsed;
+        break;
+      }
+    }
+  }
+  return result;
+}
+
+/**
+ * Step 1 of the Character 3D build: upload the views, run only the AI
+ * background removal in ComfyUI (CPU, no Hunyuan3D model load) and download
+ * each cutout so the user can inspect it before the 3D build.
+ *
+ * views: { [viewName]: Blob }
+ * Returns { cutouts: { [viewName]: { blob, filename, mimeType } }, promptId, provider }.
+ * `provider` lets the caller cancel the preview through provider.cancel().
+ */
+export async function runBackgroundRemovalPreview({ address, views, onStatus, onProgress, onProvider } = {}) {
+  const provider = new LocalCharacter3dProvider({ address });
+  onProvider?.(provider);
+  const viewBlobs = views || {};
+  const activeViews = CHARACTER_3D_VIEWS.filter((v) => Boolean(viewBlobs[v]));
+  if (!activeViews.length) {
+    throw new Error("Add at least one angle image (Front, Left, Back, or Right) to preview background removal.");
+  }
+
+  onStatus?.("Step 1: checking ComfyUI AI background-removal node…");
+  onProgress?.(0.03);
+  const objectInfo = await provider.fetchJson("/object_info");
+  const cap = inspectCharacter3dCapabilities(objectInfo, { removeBackground: true });
+  if (!cap.ok) throw new Error(cap.message);
+  if (!objectInfo.PreviewImage) {
+    throw new Error("ComfyUI is missing the built-in PreviewImage node. Update ComfyUI and restart start-local.bat.");
+  }
+
+  const uploadedViews = {};
+  const stamp = Date.now();
+  for (let i = 0; i < activeViews.length; i += 1) {
+    if (provider.aborted) throw new Error("Cutout preview canceled.");
+    const viewName = activeViews[i];
+    onStatus?.(`Step 1: uploading ${viewName} view (${i + 1}/${activeViews.length})…`);
+    onProgress?.(0.05 + ((i + 1) / activeViews.length) * 0.2);
+    uploadedViews[viewName] = await provider.uploadViewBlob(
+      viewBlobs[viewName],
+      `gooderer-cutout-${viewName}-${stamp}.png`,
+    );
+  }
+
+  const { workflow, previewNodeByView } = createBackgroundRemovalPreviewWorkflow({ views: uploadedViews });
+  const clientId = `gooderer-cutout-${stamp}-${Math.random().toString(36).slice(2, 8)}`;
+  onStatus?.("Step 1: running AI background removal (CPU)…");
+  onProgress?.(0.3);
+  const queued = await provider.fetchJson("/prompt", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt: workflow, client_id: clientId }),
+  });
+  if (!queued?.prompt_id) {
+    throw new Error("ComfyUI did not return a prompt_id for the cutout preview.");
+  }
+  const promptId = queued.prompt_id;
+  provider.log("info", `Queued cutout preview prompt ${promptId} (${activeViews.join(", ")}).`);
+
+  const previewOutputs = await provider.waitForPromptResult(
+    promptId,
+    clientId,
+    (fraction) => onProgress?.(0.3 + Math.max(0, Math.min(1, fraction)) * 0.5),
+    (message) => onStatus?.(String(message).replace(/^ComfyUI:/, "Step 1 · ComfyUI:")),
+    workflow,
+    {
+      canceledMessage: "Cutout preview canceled.",
+      missingMessage: "ComfyUI finished the cutout preview, but no preview images were returned.",
+      extract: (entry) => {
+        const found = extractPreviewOutputsFromHistory(entry, previewNodeByView);
+        return activeViews.every((v) => Boolean(found[v])) ? found : null;
+      },
+    },
+  );
+  if (provider.aborted) throw new Error("Cutout preview canceled.");
+
+  const cutouts = {};
+  for (let i = 0; i < activeViews.length; i += 1) {
+    const viewName = activeViews[i];
+    const info = previewOutputs[viewName];
+    onStatus?.(`Step 1: downloading ${viewName} cutout (${i + 1}/${activeViews.length})…`);
+    onProgress?.(0.8 + ((i + 1) / activeViews.length) * 0.18);
+    const params = new URLSearchParams({
+      filename: info.filename,
+      subfolder: info.subfolder || "",
+      type: info.type || "temp",
+    });
+    const controller = new AbortController();
+    provider.activeController = controller;
+    let blob;
+    try {
+      const resp = await fetch(`${provider.address}/view?${params.toString()}`, { signal: controller.signal });
+      if (!resp.ok) {
+        throw new Error(`Failed to download the ${viewName} cutout from ComfyUI (HTTP ${resp.status}).`);
+      }
+      blob = await resp.blob();
+    } catch (error) {
+      if (provider.aborted || error?.name === "AbortError") throw new Error("Cutout preview canceled.");
+      throw error;
+    } finally {
+      if (provider.activeController === controller) provider.activeController = null;
+    }
+    if (!blob || !blob.size) {
+      throw new Error(`ComfyUI returned an empty ${viewName} cutout image.`);
+    }
+    cutouts[viewName] = {
+      blob,
+      filename: info.filename,
+      mimeType: blob.type || "image/png",
+    };
+  }
+
+  onProgress?.(1);
+  provider.log("info", `Cutout preview ready for ${activeViews.join(", ")}.`, {
+    sizes: Object.fromEntries(Object.entries(cutouts).map(([k, v]) => [k, v.blob.size])),
+  });
+  return { cutouts, promptId, provider };
 }

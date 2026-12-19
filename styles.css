@@ -853,3 +853,84 @@ details[open] > summary .collapse-title::before { transform: rotate(90deg); }
   box-shadow: var(--shadow);
 }
 .shutdown-card p { color: var(--muted); margin-bottom: 0; }
+
+/* Character 3D · Step 1 cutout preview (pause before Hunyuan3D) */
+.c3d-cutout-step {
+  margin-top: 14px;
+  padding: 14px;
+  background: rgba(227, 155, 43, 0.05);
+  border: 1px solid #5a4f3f;
+  border-radius: 14px;
+}
+
+.c3d-cutout-step[hidden] { display: none; }
+
+.c3d-cutout-head strong {
+  display: block;
+  color: var(--accent);
+  font-size: 14px;
+}
+
+.c3d-cutout-note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.c3d-cutout-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.c3d-cutout-card {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.c3d-cutout-frame {
+  padding: 8px;
+  border: 1px solid #2b2721;
+  border-radius: 10px;
+  background-color: #1a1815;
+  background-image:
+    linear-gradient(45deg, #262320 25%, transparent 25%),
+    linear-gradient(-45deg, #262320 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #262320 75%),
+    linear-gradient(-45deg, transparent 75%, #262320 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+.c3d-cutout-frame img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+  background: #ffffff;
+  border-radius: 4px;
+}
+
+.c3d-cutout-label {
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.c3d-cutout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+@media (max-width: 760px) {
+  .c3d-cutout-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .c3d-cutout-actions .btn { flex: 1 1 100%; }
+}
