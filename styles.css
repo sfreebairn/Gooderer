@@ -668,3 +668,60 @@ h2 { margin: 0; font-size: 20px; }
   .character3d-actions .btn.primary { margin-left: 0; width: 100%; }
   .viewer3d-canvas-wrap { height: 320px; }
 }
+
+.c3d-slot {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  padding: 10px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  background: var(--panel-2);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.c3d-slot.is-filled { border-style: solid; border-color: #5a4f3f; }
+.c3d-slot.dragover { border-color: var(--accent); background: rgba(227, 155, 43, 0.08); }
+.c3d-slot select { width: 100%; min-width: 0; max-width: 100%; }
+
+.c3d-upload-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.c3d-upload-row .btn { padding: 5px 11px; font-size: 12.5px; }
+
+.c3d-upload-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.c3d-upload-thumb {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.c3d-upload-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.c3d-upload-preview .btn { padding: 4px 10px; font-size: 12px; flex: 0 0 auto; }
+
+.c3d-slot-status {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.c3d-slot.is-filled .c3d-slot-status { color: var(--ink); }

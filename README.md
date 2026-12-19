@@ -61,8 +61,10 @@ Then start `start-local.bat` as usual and select **ComfyUI + LTX-Video (AI motio
 ## Local Character-to-3D (.glb)
 
 Open the **Character 3D (.glb)** panel in Gooderer to generate a local 3D character mesh
-from 1–4 reference frames (Front required; Left, Back, and Right optional — different scenes
-are fine) using stock ComfyUI nodes and **Hunyuan3D-2mv Turbo** (FP16, ~6 GB VRAM, zero extra
+from any 1–4 angle images (Front, Left, Back, Right — no particular angle is required, and
+different scenes are fine). Each angle slot can use a frame from the loaded clip, the currently
+selected frame, or a separate image uploaded (or dropped) straight into that slot without adding
+it to the video clip using stock ComfyUI nodes and **Hunyuan3D-2mv Turbo** (FP16, ~6 GB VRAM, zero extra
 custom nodes or C++ build tools needed). Outputs an untextured 3D geometry `.glb` sculpt
 that you can inspect right in Gooderer's built-in 3D viewer and save for Blender.
 

@@ -66,6 +66,18 @@ const c3dViewInputs = {
   back: document.querySelector("#c3d-view-back"),
   right: document.querySelector("#c3d-view-right"),
 };
+const c3dSlots = Object.fromEntries(CHARACTER_3D_VIEWS.map((viewName) => [viewName, {
+  root: document.querySelector(`#c3d-slot-${viewName}`),
+  uploadBtn: document.querySelector(`.c3d-upload-btn[data-view="${viewName}"]`),
+  uploadInput: document.querySelector(`#c3d-upload-${viewName}`),
+  preview: document.querySelector(`#c3d-upload-preview-${viewName}`),
+  thumb: document.querySelector(`#c3d-upload-thumb-${viewName}`),
+  name: document.querySelector(`#c3d-upload-name-${viewName}`),
+  clearBtn: document.querySelector(`.c3d-clear-btn[data-view="${viewName}"]`),
+  status: document.querySelector(`#c3d-slot-status-${viewName}`),
+}]));
+// Standalone images uploaded straight into an angle slot (never added to the video clip).
+const c3dSlotUploads = { front: null, left: null, back: null, right: null }; // { file, url, name }
 const c3dQualityInput = document.querySelector("#c3d-quality");
 const c3dRemoveBgInput = document.querySelector("#c3d-remove-bg");
 const c3dBuildBtn = document.querySelector("#c3d-build-btn");
@@ -738,7 +750,8 @@ function updateButtons() {
   exportBtn.disabled = empty || busy;
   addBtn.disabled = busy;
   previewBtn.textContent = previewTimer ? "Stop" : "Preview";
-  if (c3dBuildBtn) c3dBuildBtn.disabled = empty || busy;
+  if (typeof updateCharacter3dSlots === "function") updateCharacter3dSlots();
+  if (c3dBuildBtn) c3dBuildBtn.disabled = busy || !hasAnyCharacter3dView();
 }
 
 function stopPreview() {
@@ -1529,6 +1542,17 @@ function loadCharacter3dPreferences() {
   }
 }
 
+function frameLabel(item, idx) {
+  return `#${String(idx + 1).padStart(2, "0")} · ${item.name}`;
+}
+
+function selectedFrameLabel() {
+  const selIdx = items.findIndex((item) => item.id === selectedId);
+  return selIdx >= 0
+    ? `Selected frame (${frameLabel(items[selIdx], selIdx)})`
+    : "Selected frame";
+}
+
 function syncCharacter3dViewSelects() {
   const ids = new Set(items.map((item) => item.id));
   for (const viewName of CHARACTER_3D_VIEWS) {
@@ -1537,48 +1561,162 @@ function syncCharacter3dViewSelects() {
     const prev = select.value;
     select.replaceChildren();
 
-    const defaultOpt = document.createElement("option");
-    if (viewName === "front") {
-      defaultOpt.value = "__selected__";
-      const selIdx = items.findIndex((item) => item.id === selectedId);
-      defaultOpt.textContent = selIdx >= 0
-        ? `Selected (#${String(selIdx + 1).padStart(2, "0")} ${items[selIdx].name})`
-        : "Selected frame";
-    } else {
-      defaultOpt.value = "";
-      defaultOpt.textContent = "None";
-    }
-    select.append(defaultOpt);
-
-    items.forEach((item, idx) => {
+    const addOption = (value, text) => {
       const opt = document.createElement("option");
-      opt.value = item.id;
-      opt.textContent = `#${String(idx + 1).padStart(2, "0")} · ${item.name}`;
+      opt.value = value;
+      opt.textContent = text;
       select.append(opt);
-    });
+    };
 
-    if (prev && ids.has(prev)) {
-      select.value = prev;
-    } else {
-      select.value = defaultOpt.value;
+    addOption("", "None");
+    addOption("__selected__", selectedFrameLabel());
+    if (c3dSlotUploads[viewName]) {
+      addOption("__upload__", `Uploaded · ${c3dSlotUploads[viewName].name}`);
     }
+    items.forEach((item, idx) => addOption(item.id, frameLabel(item, idx)));
+
+    if (c3dSlotUploads[viewName]) {
+      select.value = "__upload__";
+    } else if (prev === "__selected__") {
+      select.value = "__selected__";
+    } else if (prev && ids.has(prev)) {
+      select.value = prev;
+    } else if (!prev && viewName === "front" && select.dataset.initialized !== "1") {
+      // Sensible default for a quick single-image test; "None" is always available.
+      select.value = "__selected__";
+    } else {
+      select.value = "";
+    }
+    if (items.length) select.dataset.initialized = "1";
+  }
+  updateCharacter3dSlots();
+}
+
+function resolveCharacter3dSlot(viewName) {
+  const upload = c3dSlotUploads[viewName];
+  if (upload) return { kind: "upload", file: upload.file, name: upload.name };
+  const select = c3dViewInputs[viewName];
+  const val = select ? select.value : "";
+  if (val === "__selected__") {
+    const item = selectedItem();
+    return item ? { kind: "clip", item, name: item.name } : null;
+  }
+  if (val && val !== "__upload__") {
+    const item = items.find((entry) => entry.id === val);
+    if (item) return { kind: "clip", item, name: item.name };
+  }
+  return null;
+}
+
+function hasAnyCharacter3dView() {
+  return CHARACTER_3D_VIEWS.some((viewName) => Boolean(resolveCharacter3dSlot(viewName)));
+}
+
+function updateCharacter3dSlots() {
+  for (const viewName of CHARACTER_3D_VIEWS) {
+    const slot = c3dSlots[viewName];
+    if (!slot?.root) continue;
+    const resolved = resolveCharacter3dSlot(viewName);
+    slot.root.classList.toggle("is-filled", Boolean(resolved));
+    if (slot.status) {
+      if (!resolved) {
+        const val = c3dViewInputs[viewName]?.value;
+        slot.status.textContent = val === "__selected__" ? "Empty · no frame selected in the clip" : "Empty · not used";
+      } else if (resolved.kind === "upload") {
+        slot.status.textContent = "Using uploaded image";
+      } else {
+        const idx = items.findIndex((entry) => entry.id === resolved.item.id);
+        slot.status.textContent = `Using clip frame ${frameLabel(resolved.item, idx)}`;
+      }
+    }
+    if (slot.uploadBtn) slot.uploadBtn.disabled = busy;
+    if (slot.clearBtn) slot.clearBtn.disabled = busy;
   }
 }
 
-function resolveCharacter3dViewItems() {
-  const result = {};
-  for (const viewName of CHARACTER_3D_VIEWS) {
-    const select = c3dViewInputs[viewName];
-    const val = select ? select.value : "";
-    if (viewName === "front" && (!val || val === "__selected__")) {
-      const item = selectedItem() || items[0] || null;
-      if (item) result.front = item;
-    } else if (val) {
-      const found = items.find((entry) => entry.id === val);
-      if (found) result[viewName] = found;
-    }
+function clearCharacter3dSlotUpload(viewName, { resync = true } = {}) {
+  const upload = c3dSlotUploads[viewName];
+  if (!upload) return;
+  URL.revokeObjectURL(upload.url);
+  c3dSlotUploads[viewName] = null;
+  const slot = c3dSlots[viewName];
+  if (slot?.preview) slot.preview.hidden = true;
+  if (slot?.thumb) slot.thumb.removeAttribute("src");
+  if (slot?.name) slot.name.textContent = "";
+  if (resync) syncCharacter3dViewSelects();
+}
+
+async function setCharacter3dSlotUpload(viewName, file) {
+  if (!file) return;
+  if (!isImage(file)) {
+    setStatus(`${file.name || "That file"} is not a supported image for the ${viewName} view.`, true);
+    return;
   }
-  return result;
+  try {
+    const bitmap = await createImageBitmap(file);
+    bitmap.close();
+  } catch {
+    setStatus(`Could not read ${file.name} as an image for the ${viewName} view.`, true);
+    logEvent("warn", `Character 3D: could not read ${file.name} for the ${viewName} slot.`);
+    return;
+  }
+  clearCharacter3dSlotUpload(viewName, { resync: false });
+  const url = URL.createObjectURL(file);
+  c3dSlotUploads[viewName] = { file, url, name: file.name };
+  const slot = c3dSlots[viewName];
+  if (slot?.thumb) slot.thumb.src = url;
+  if (slot?.name) {
+    slot.name.textContent = file.name;
+    slot.name.title = file.name;
+  }
+  if (slot?.preview) slot.preview.hidden = false;
+  syncCharacter3dViewSelects();
+  updateButtons();
+  logEvent("info", `Character 3D: uploaded ${file.name} into the ${viewName} slot (not added to the video clip).`);
+}
+
+for (const viewName of CHARACTER_3D_VIEWS) {
+  const slot = c3dSlots[viewName];
+  c3dViewInputs[viewName]?.addEventListener("change", () => {
+    const val = c3dViewInputs[viewName].value;
+    if (val !== "__upload__" && c3dSlotUploads[viewName]) {
+      clearCharacter3dSlotUpload(viewName);
+    } else {
+      updateCharacter3dSlots();
+    }
+    updateButtons();
+  });
+  slot.uploadBtn?.addEventListener("click", () => slot.uploadInput?.click());
+  slot.uploadInput?.addEventListener("change", async () => {
+    const file = slot.uploadInput.files?.[0];
+    slot.uploadInput.value = "";
+    if (file) await setCharacter3dSlotUpload(viewName, file);
+  });
+  slot.clearBtn?.addEventListener("click", () => {
+    clearCharacter3dSlotUpload(viewName, { resync: false });
+    if (c3dViewInputs[viewName]) c3dViewInputs[viewName].value = "";
+    syncCharacter3dViewSelects();
+    updateButtons();
+  });
+  if (slot.root) {
+    ["dragenter", "dragover"].forEach((type) => {
+      slot.root.addEventListener(type, (event) => {
+        if (!isFileDrag(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        slot.root.classList.add("dragover");
+      });
+    });
+    slot.root.addEventListener("dragleave", () => slot.root.classList.remove("dragover"));
+    slot.root.addEventListener("drop", async (event) => {
+      if (!isFileDrag(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      slot.root.classList.remove("dragover");
+      const file = [...(event.dataTransfer?.files || [])][0];
+      if (file) await setCharacter3dSlotUpload(viewName, file);
+    });
+  }
 }
 
 function canvasToPngBlob(canvas) {
@@ -1656,12 +1794,16 @@ function showGeneratedGlb(result, suggestedFilename) {
 }
 
 async function buildCharacter3d() {
-  if (busy || !items.length) return;
+  if (busy) return;
   stopPreview();
 
-  const viewItems = resolveCharacter3dViewItems();
-  if (!viewItems.front) {
-    setStatus("Add at least one character image first.", true);
+  const viewSources = {};
+  for (const viewName of CHARACTER_3D_VIEWS) {
+    const resolved = resolveCharacter3dSlot(viewName);
+    if (resolved) viewSources[viewName] = resolved;
+  }
+  if (!Object.keys(viewSources).length) {
+    setStatus("Fill at least one angle slot (Front, Left, Back, or Right) with a clip frame or an uploaded image.", true);
     return;
   }
 
@@ -1676,7 +1818,7 @@ async function buildCharacter3d() {
   setProgress(0, 1);
 
   logEvent("info", `Starting Character 3D (.glb) build via ComfyUI Hunyuan3D-2mv.`, {
-    views: Object.fromEntries(Object.entries(viewItems).map(([k, v]) => [k, v.name])),
+    views: Object.fromEntries(Object.entries(viewSources).map(([k, v]) => [k, `${v.name} (${v.kind === "upload" ? "uploaded" : "clip"})`])),
     quality,
     removeSolidBackground,
     cleanup: describeCleanupSettings(cleanup),
@@ -1685,7 +1827,8 @@ async function buildCharacter3d() {
 
   try {
     let cleanedCanvases = null;
-    if (cleanupActive(cleanup)) {
+    const usesClipFrames = Object.values(viewSources).some((v) => v.kind === "clip");
+    if (usesClipFrames && items.length && cleanupActive(cleanup)) {
       setStatus("Applying frame cleanup to character views…");
       const { width, height } = outputSize();
       const processed = await getCleanedFrames(width, height, cleanup);
@@ -1695,16 +1838,16 @@ async function buildCharacter3d() {
 
     const viewBlobs = {};
     for (const viewName of CHARACTER_3D_VIEWS) {
-      const item = viewItems[viewName];
-      if (!item) continue;
+      const source = viewSources[viewName];
+      if (!source) continue;
       setStatus(`Preparing ${viewName} view…`);
-      const idx = items.findIndex((entry) => entry.id === item.id);
+      const idx = source.kind === "clip" ? items.findIndex((entry) => entry.id === source.item.id) : -1;
       const cleanedCanvas = cleanedCanvases && idx >= 0 ? cleanedCanvases[idx] : null;
       let preparedCanvas;
       if (cleanedCanvas) {
         preparedCanvas = prepareViewImageCanvas(cleanedCanvas, { size: 512, removeSolidBackground });
       } else {
-        const bitmap = await createImageBitmap(item.file);
+        const bitmap = await createImageBitmap(source.kind === "clip" ? source.item.file : source.file);
         try {
           preparedCanvas = prepareViewImageCanvas(bitmap, { size: 512, removeSolidBackground });
         } finally {

@@ -138,8 +138,8 @@ export function createHunyuan3dMvWorkflow({
   seed = 42,
   filenamePrefix = "mesh/Gooderer",
 }) {
-  if (!views || typeof views !== "object" || !views.front) {
-    throw new Error("Character 3D workflow requires at least a front view image.");
+  if (!views || typeof views !== "object" || !CHARACTER_3D_VIEWS.some((v) => Boolean(views[v]))) {
+    throw new Error("Character 3D workflow requires at least one view image (front, left, back, or right).");
   }
 
   const preset = CHARACTER_3D_PRESETS[quality] || CHARACTER_3D_PRESETS.fast;
@@ -684,8 +684,8 @@ export class LocalCharacter3dProvider {
 
     const uploadedViews = {};
     const activeViews = CHARACTER_3D_VIEWS.filter((v) => Boolean(viewBlobs[v]));
-    if (!viewBlobs.front) {
-      throw new Error("A Front view image is required to build a 3D model.");
+    if (!activeViews.length) {
+      throw new Error("Add at least one angle image (Front, Left, Back, or Right) to build a 3D model.");
     }
 
     for (let i = 0; i < activeViews.length; i += 1) {
