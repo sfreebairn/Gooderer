@@ -792,6 +792,7 @@ function updateButtons() {
   if (typeof updateCharacter3dSlots === "function") updateCharacter3dSlots();
   if (c3dBuildBtn) c3dBuildBtn.disabled = busy || !hasAnyCharacter3dView();
   if (typeof updateReturnToTouchupButtons === "function") updateReturnToTouchupButtons();
+  if (typeof updateViewer3dFrameControls === "function") updateViewer3dFrameControls();
 }
 
 function stopPreview() {
@@ -1839,7 +1840,9 @@ function showGeneratedGlb(result, suggestedFilename) {
     viewer.resize();
     const stats = viewer.loadGlb(result.arrayBuffer);
     statsText = ` · ${stats.triangleCount.toLocaleString()} tris`;
+    viewer3dModelLoaded = true;
   } catch (error) {
+    viewer3dModelLoaded = false;
     logEvent("warn", "3D preview unavailable in this browser; you can still save the .glb for Blender.", error);
     statsText = " · preview unavailable (save .glb for Blender)";
   }
@@ -1849,6 +1852,8 @@ function showGeneratedGlb(result, suggestedFilename) {
     viewer3dMeta.textContent =
       `${result.viewCount} view${result.viewCount === 1 ? "" : "s"} (${viewsLabel})${statsText} · ${formatBytes(result.blob.size)} · geometry-only GLB`;
   }
+  setViewer3dFramesStatus("");
+  updateViewer3dFrameControls();
   viewer3dPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
@@ -2959,6 +2964,233 @@ viewer3dCloseBtn?.addEventListener("click", () => {
   if (glbViewer) glbViewer.setTurntable(false);
   viewer3dSpinBtn?.classList.remove("is-active");
 });
+
+// ---- Iteration 3b: Load an existing .glb + send 3D frames to Video ---------
+
+const c3dLoadGlbBtn = document.querySelector("#c3d-load-glb-btn");
+const c3dLoadGlbInput = document.querySelector("#c3d-load-glb-input");
+const viewer3dCaptureBtn = document.querySelector("#viewer3d-capture-btn");
+const viewer3dTurntableBtn = document.querySelector("#viewer3d-turntable-btn");
+const viewer3dTurntableCount = document.querySelector("#viewer3d-turntable-count");
+const viewer3dTurntableSweep = document.querySelector("#viewer3d-turntable-sweep");
+const viewer3dFramesBg = document.querySelector("#viewer3d-frames-bg");
+const viewer3dFramesReplace = document.querySelector("#viewer3d-frames-replace");
+const viewer3dFramesStatus = document.querySelector("#viewer3d-frames-status");
+
+let viewer3dModelLoaded = false; // a model is in the WebGL viewer (built or imported)
+let viewer3dFramesBusy = false;
+let viewer3dCaptureCount = 0;
+let viewer3dTurntableCount_ = 0;
+
+function setViewer3dFramesStatus(text, isError = false) {
+  if (!viewer3dFramesStatus) return;
+  viewer3dFramesStatus.textContent = text || "";
+  viewer3dFramesStatus.classList.toggle("is-error", Boolean(isError));
+}
+
+function updateViewer3dFrameControls() {
+  const ready = viewer3dModelLoaded && Boolean(glbViewer) && !viewer3dFramesBusy && !busy;
+  if (viewer3dCaptureBtn) viewer3dCaptureBtn.disabled = !ready;
+  if (viewer3dTurntableBtn) viewer3dTurntableBtn.disabled = !ready;
+  if (viewer3dSaveBtn && lastGeneratedGlb) viewer3dSaveBtn.disabled = false;
+  if (c3dLoadGlbBtn) c3dLoadGlbBtn.disabled = busy || viewer3dFramesBusy;
+}
+
+// Render size for 3D snapshots: the selected video frame size (or 768 x 768 for
+// "Match first image" before any frame exists), so snapshots match the output aspect.
+function viewer3dFrameSize() {
+  if (sizeInput.value === "source" && !items.length) return { width: 768, height: 768 };
+  const { width, height } = outputSize();
+  return { width, height };
+}
+
+function padFrameNumber(n) {
+  return String(n).padStart(2, "0");
+}
+
+async function pngBlobToItem(blob, name) {
+  const file = new File([blob], name, { type: "image/png", lastModified: Date.now() });
+  const bitmap = await createImageBitmap(file);
+  const item = {
+    id: crypto.randomUUID(),
+    file,
+    url: URL.createObjectURL(file),
+    name,
+    width: bitmap.width,
+    height: bitmap.height,
+  };
+  bitmap.close();
+  return item;
+}
+
+function addViewer3dItems(newItems, replace) {
+  stopPreview();
+  if (replace) {
+    for (const item of items.splice(0, items.length)) URL.revokeObjectURL(item.url);
+    selectedId = null;
+  }
+  for (const item of newItems) {
+    items.push(item);
+    if (!selectedId) selectedId = item.id;
+  }
+  if (newItems.length) selectedId = newItems[0].id;
+  renderStrip();
+  updatePreview();
+  updateSummary();
+  updateButtons();
+}
+
+async function loadGlbFileIntoViewer(file) {
+  if (!file) return;
+  if (!/\.glb$/i.test(file.name || "") && file.type !== "model/gltf-binary") {
+    const msg = `${file.name || "That file"} is not a .glb file. Choose a glTF binary (.glb) model.`;
+    setStatus(msg, true);
+    logEvent("warn", msg);
+    return;
+  }
+  if (!file.size) {
+    const msg = `${file.name} is empty, so it is not a valid .glb file.`;
+    setStatus(msg, true);
+    logEvent("warn", msg);
+    return;
+  }
+  let arrayBuffer;
+  try {
+    arrayBuffer = await file.arrayBuffer();
+  } catch (error) {
+    setStatus(`Could not read ${file.name}.`, true);
+    logEvent("error", `Could not read ${file.name}.`, error);
+    return;
+  }
+  const header = arrayBuffer.byteLength >= 12 ? new DataView(arrayBuffer) : null;
+  if (!header || header.getUint32(0, true) !== 0x46546c67) {
+    const msg = `${file.name} is not a valid .glb file (missing the glTF header).`;
+    setStatus(msg, true);
+    logEvent("warn", msg);
+    return;
+  }
+  if (header.getUint32(4, true) !== 2) {
+    const msg = `${file.name} uses glTF version ${header.getUint32(4, true)}; only glTF 2.0 .glb files are supported.`;
+    setStatus(msg, true);
+    logEvent("warn", msg);
+    return;
+  }
+  if (!viewer3dPanel || !viewer3dCanvas) return;
+
+  viewer3dPanel.hidden = false;
+  viewer3dPanel.open = true;
+  let stats;
+  try {
+    const viewer = ensureGlbViewer();
+    viewer.setWireframe(false);
+    viewer.setTurntable(false);
+    viewer.resize();
+    stats = viewer.loadGlb(arrayBuffer);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    viewer3dModelLoaded = Boolean(glbViewer?.hasModel?.());
+    updateViewer3dFrameControls();
+    setStatus(`Could not open ${file.name}: ${message}`, true);
+    logEvent("error", `Could not open 3D model ${file.name}: ${message}`, error);
+    return;
+  }
+  viewer3dWireBtn?.classList.remove("is-active");
+  viewer3dSpinBtn?.classList.remove("is-active");
+  viewer3dModelLoaded = true;
+  lastGeneratedGlb = { blob: new Blob([arrayBuffer], { type: "model/gltf-binary" }), filename: file.name };
+  if (viewer3dSaveBtn) viewer3dSaveBtn.disabled = false;
+  if (viewer3dMeta) {
+    viewer3dMeta.textContent =
+      `Loaded ${file.name} · ${formatBytes(file.size)} · ${stats.triangleCount.toLocaleString()} tris · ${stats.vertexCount.toLocaleString()} verts · opened in browser`;
+  }
+  setViewer3dFramesStatus("");
+  updateViewer3dFrameControls();
+  const note = `Loaded ${file.name} into the 3D viewer (${stats.triangleCount.toLocaleString()} triangles).`;
+  setStatus(note);
+  logEvent("info", note);
+  viewer3dPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function captureViewer3dCurrentView() {
+  if (!viewer3dModelLoaded || !glbViewer || viewer3dFramesBusy) return;
+  viewer3dFramesBusy = true;
+  updateViewer3dFrameControls();
+  try {
+    const { width, height } = viewer3dFrameSize();
+    const background = viewer3dFramesBg?.value || "dark";
+    const blob = await glbViewer.captureFrame({ width, height, background });
+    viewer3dCaptureCount += 1;
+    const name = `3d-view-${padFrameNumber(viewer3dCaptureCount)}.png`;
+    const item = await pngBlobToItem(blob, name);
+    addViewer3dItems([item], false);
+    const msg = `Added ${name} (${item.width}×${item.height}) to Video — click Preview or Export video.`;
+    setViewer3dFramesStatus(msg);
+    setStatus(msg);
+    logEvent("info", msg);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    setViewer3dFramesStatus(`Could not capture the 3D view: ${message}`, true);
+    logEvent("error", `3D view capture failed: ${message}`, error);
+  } finally {
+    viewer3dFramesBusy = false;
+    updateViewer3dFrameControls();
+  }
+}
+
+async function renderViewer3dTurntableToVideo() {
+  if (!viewer3dModelLoaded || !glbViewer || viewer3dFramesBusy) return;
+  const count = Math.max(2, Number(viewer3dTurntableCount?.value) || 12);
+  const sweep = viewer3dTurntableSweep?.value === "180" ? 180 : 360;
+  const background = viewer3dFramesBg?.value || "dark";
+  const replace = Boolean(viewer3dFramesReplace?.checked);
+  viewer3dFramesBusy = true;
+  updateViewer3dFrameControls();
+  setViewer3dFramesStatus(`Rendering turntable frame 1 of ${count}…`);
+  const blobs = [];
+  try {
+    const { width, height } = viewer3dFrameSize();
+    for (let i = 0; i < count; i += 1) {
+      // 360°: step 360/N so the loop never repeats the first frame.
+      // 180°: centered on the current view, from -90° to +90° in N-1 steps.
+      const yawOffset = sweep === 360
+        ? (i * 2 * Math.PI) / count
+        : -Math.PI / 2 + (i * Math.PI) / (count - 1);
+      blobs.push(await glbViewer.captureFrame({ width, height, background, yawOffset }));
+      setViewer3dFramesStatus(`Rendering turntable frame ${Math.min(i + 2, count)} of ${count}…`);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    viewer3dTurntableCount_ += 1;
+    const newItems = [];
+    for (let i = 0; i < blobs.length; i += 1) {
+      newItems.push(await pngBlobToItem(blobs[i], `3d-turntable-${padFrameNumber(i + 1)}.png`));
+    }
+    const replacedCount = replace ? items.length : 0;
+    addViewer3dItems(newItems, replace);
+    const sweepLabel = sweep === 360 ? "360°" : "180°";
+    const msg = `Added ${newItems.length} turntable frames (${sweepLabel}) to Video` +
+      (replace && replacedCount ? `, replacing ${replacedCount} earlier frame${replacedCount === 1 ? "" : "s"}` : "") +
+      " — click Preview or Export video.";
+    setViewer3dFramesStatus(msg);
+    setStatus(msg);
+    logEvent("info", msg);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    setViewer3dFramesStatus(`Turntable render failed: ${message}`, true);
+    logEvent("error", `3D turntable render failed: ${message}`, error);
+  } finally {
+    viewer3dFramesBusy = false;
+    updateViewer3dFrameControls();
+  }
+}
+
+c3dLoadGlbBtn?.addEventListener("click", () => c3dLoadGlbInput?.click());
+c3dLoadGlbInput?.addEventListener("change", async () => {
+  const file = c3dLoadGlbInput.files?.[0];
+  c3dLoadGlbInput.value = "";
+  await loadGlbFileIntoViewer(file);
+});
+viewer3dCaptureBtn?.addEventListener("click", () => captureViewer3dCurrentView());
+viewer3dTurntableBtn?.addEventListener("click", () => renderViewer3dTurntableToVideo());
 
 for (const button of [copyLogBtn, downloadLogBtn, clearLogBtn]) {
   button?.addEventListener("click", (event) => event.stopPropagation());

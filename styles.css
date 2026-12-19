@@ -1184,3 +1184,239 @@ details[open] > summary .collapse-title::before { transform: rotate(90deg); }
   opacity: 0.9;
 }
 .c3d-specks-status:empty { display: none; }
+
+/* Iteration 3b: Load .glb + Send 3D frames to Video */
+.character3d-load-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.character3d-load-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.viewer3d-frames {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.02);
+  min-width: 0;
+}
+
+.viewer3d-frames-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+}
+
+.viewer3d-frames-head small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.viewer3d-frames-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.viewer3d-frames-field {
+  min-width: 0;
+}
+
+.viewer3d-frames-field select {
+  padding: 8px 12px;
+}
+
+.viewer3d-frames-controls .toggle-check {
+  align-self: center;
+}
+
+.viewer3d-frames-sep {
+  align-self: stretch;
+  width: 1px;
+  background: var(--line);
+  margin: 0 2px;
+}
+
+.viewer3d-frames-status {
+  margin: 10px 0 0;
+  min-height: 1.2em;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.viewer3d-frames-status.is-error {
+  color: #ff8a7a;
+}
+
+@media (max-width: 640px) {
+  .viewer3d-frames-sep { display: none; }
+  .viewer3d-frames-controls .btn { width: 100%; }
+}
+
+/* ------------------------------------------------------------------
+   Unified collapsible section headers (one pattern for every section)
+   ------------------------------------------------------------------ */
+details.collapse-panel {
+  margin: 0 0 14px;
+  padding: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+details.collapse-panel > summary.collapse-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  box-sizing: border-box;
+  min-height: 52px;
+  margin: 0;
+  padding: 10px 16px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--ink);
+  font-size: inherit;
+  letter-spacing: normal;
+  transition: background-color 0.12s ease;
+}
+
+details.collapse-panel[open] > summary.collapse-summary {
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+details.collapse-panel > summary.collapse-summary:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+details.collapse-panel > summary.collapse-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: 14px;
+}
+
+/* One heading style: Georgia 20px, regardless of h2 vs span markup */
+details.collapse-panel > summary .collapse-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-family: Georgia, "Palatino Linotype", serif;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--ink);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+details.collapse-panel > summary .collapse-title::before {
+  content: "▸";
+  display: inline-block;
+  width: 12px;
+  flex: 0 0 12px;
+  text-align: center;
+  color: var(--accent);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+
+details.collapse-panel[open] > summary .collapse-title::before {
+  transform: rotate(90deg);
+}
+
+/* Section bodies: consistent inset inside the card */
+details.stage-wrap[open] {
+  padding-bottom: 14px;
+}
+
+details.stage-wrap > .stage {
+  width: min(calc(100% - 28px), calc(62vh * var(--stage-ratio)));
+  margin: 14px auto 0;
+}
+
+details.strip-wrap[open] {
+  padding: 12px 14px 10px;
+}
+
+details.character3d-panel > .character3d-body {
+  padding: 14px 16px 16px;
+  border-top: 0;
+}
+
+details.viewer3d-panel[open],
+details.rendered-panel[open],
+details.log-panel[open] {
+  padding: 0 14px 14px;
+}
+
+details.viewer3d-panel > .viewer3d-canvas-wrap {
+  margin-top: 14px;
+}
+
+details.rendered-panel > .rendered-video-wrap {
+  margin-top: 14px;
+}
+
+details.controls-panel {
+  margin-top: 0;
+}
+
+details.controls-panel > .controls {
+  margin-top: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+details.log-panel .log-title {
+  gap: 10px;
+}
+
+/* Neutralize older per-section header rules so the unified pattern wins */
+details.collapse-panel:not([open]) > summary.collapse-summary,
+details.collapse-panel[open] > summary.collapse-summary {
+  padding: 10px 16px;
+  background: transparent;
+  border-top: 0;
+  border-left: 0;
+  border-right: 0;
+  border-radius: 0;
+}
+
+details.collapse-panel:not([open]) > summary.collapse-summary {
+  border-bottom: 0;
+}
+
+details.collapse-panel > summary.collapse-summary:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+/* Keep the header full-bleed even when the card body is inset */
+details.collapse-panel.strip-wrap[open] > summary.collapse-summary {
+  margin: -12px -14px 0;
+}
+
+details.collapse-panel.viewer3d-panel[open] > summary.collapse-summary,
+details.collapse-panel.rendered-panel[open] > summary.collapse-summary,
+details.collapse-panel.log-panel[open] > summary.collapse-summary {
+  margin: 0 -14px;
+}
