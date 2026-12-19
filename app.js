@@ -1956,6 +1956,133 @@ for (const button of [copyLogBtn, downloadLogBtn, clearLogBtn]) {
   button?.addEventListener("click", (event) => event.stopPropagation());
 }
 
+// ---------------------------------------------------------------------------
+// Collapsible containers: remember each panel's open/closed state.
+// ---------------------------------------------------------------------------
+const COLLAPSE_STORAGE_PREFIX = "gooderer.collapsed.";
+
+function readCollapsedPreference(key) {
+  try {
+    const stored = localStorage.getItem(COLLAPSE_STORAGE_PREFIX + key);
+    if (stored === "1") return true;
+    if (stored === "0") return false;
+  } catch {
+    // Storage unavailable (private mode); fall back to the default.
+  }
+  return null;
+}
+
+function writeCollapsedPreference(key, collapsed) {
+  try {
+    localStorage.setItem(COLLAPSE_STORAGE_PREFIX + key, collapsed ? "1" : "0");
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function setupCollapsiblePanels() {
+  document.querySelectorAll("details[data-collapse-key]").forEach((panel) => {
+    const key = panel.dataset.collapseKey;
+    const defaultCollapsed = panel.dataset.collapseDefault === "closed";
+    const stored = readCollapsedPreference(key);
+    panel.open = !(stored === null ? defaultCollapsed : stored);
+    const summary = panel.querySelector(":scope > summary");
+    const syncAria = () => summary?.setAttribute("aria-expanded", panel.open ? "true" : "false");
+    syncAria();
+    panel.addEventListener("toggle", () => {
+      syncAria();
+      writeCollapsedPreference(key, !panel.open);
+    });
+    // Buttons inside a header (Save, Close, Copy log…) must not toggle the panel.
+    summary?.querySelectorAll("button, a, input, select").forEach((control) => {
+      control.addEventListener("click", (event) => event.stopPropagation());
+    });
+  });
+}
+
+setupCollapsiblePanels();
+
+// ---------------------------------------------------------------------------
+// Shutdown: stop the Gooderer local server and ComfyUI.
+// ---------------------------------------------------------------------------
+const shutdownBtn = document.querySelector("#shutdown-btn");
+const shutdownConfirm = document.querySelector("#shutdown-confirm");
+const shutdownConfirmBtn = document.querySelector("#shutdown-confirm-btn");
+const shutdownCancelBtn = document.querySelector("#shutdown-cancel-btn");
+const shutdownScreen = document.querySelector("#shutdown-screen");
+let shutdownConfirmTimer = null;
+
+function hideShutdownConfirm() {
+  if (shutdownConfirm) shutdownConfirm.hidden = true;
+  if (shutdownBtn) shutdownBtn.hidden = false;
+  if (shutdownConfirmTimer) clearTimeout(shutdownConfirmTimer);
+  shutdownConfirmTimer = null;
+}
+
+function showShutdownConfirm() {
+  if (!shutdownConfirm || !shutdownBtn) return;
+  shutdownConfirm.hidden = false;
+  shutdownBtn.hidden = true;
+  shutdownConfirmBtn?.focus();
+  shutdownConfirmTimer = setTimeout(hideShutdownConfirm, 8000);
+}
+
+function showShutdownScreen(note) {
+  if (!shutdownScreen) return;
+  if (note) {
+    const p = shutdownScreen.querySelector("p");
+    if (p) p.textContent = note;
+  }
+  shutdownScreen.hidden = false;
+  document.title = "Gooderer (shut down)";
+}
+
+async function shutdownGooderer() {
+  hideShutdownConfirm();
+  if (shutdownBtn) shutdownBtn.disabled = true;
+  setStatus("Shutting down Gooderer and ComfyUI…");
+  logEvent("info", "Shutdown requested: stopping the Gooderer server and ComfyUI.");
+  try {
+    const response = await fetch("./api/shutdown", {
+      method: "POST",
+      headers: { "X-Gooderer-Shutdown": "1" },
+      cache: "no-store",
+    });
+    if (response.status === 404 || response.status === 405) {
+      throw new Error("This Gooderer server does not support shutdown. Restart it with start-local.bat after updating, or close its window.");
+    }
+    if (!response.ok) {
+      const body = await response.text().catch(() => "");
+      throw new Error(`Shutdown failed (HTTP ${response.status}). ${body}`.trim());
+    }
+    const result = await response.json().catch(() => ({}));
+    logEvent("info", "Gooderer server accepted the shutdown request.", result);
+    showShutdownScreen();
+  } catch (error) {
+    // The server may close the connection while exiting; confirm it is really gone.
+    if (error instanceof TypeError) {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      try {
+        await fetch(`./index.html?shutdown-check=${Date.now()}`, { cache: "no-store" });
+      } catch {
+        showShutdownScreen();
+        return;
+      }
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    logEvent("error", `Shutdown failed: ${message}`);
+    setStatus(`Shutdown failed: ${message}`, true);
+    if (shutdownBtn) shutdownBtn.disabled = false;
+  }
+}
+
+shutdownBtn?.addEventListener("click", showShutdownConfirm);
+shutdownCancelBtn?.addEventListener("click", hideShutdownConfirm);
+shutdownConfirmBtn?.addEventListener("click", shutdownGooderer);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && shutdownConfirm && !shutdownConfirm.hidden) hideShutdownConfirm();
+});
+
 loadCharacter3dPreferences();
 syncCharacter3dViewSelects();
 

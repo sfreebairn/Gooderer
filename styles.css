@@ -748,3 +748,108 @@ summary.log-head::-webkit-details-marker { display: none; }
 .log-panel[open] .log-hint { margin-top: 10px; }
 .log-badge.log-badge-warn { background: #b8862a; color: #1c1304; }
 .log-panel.has-warning { border-color: #b8862a; }
+
+/* Consistent collapsible container headers */
+summary.collapse-summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+summary.collapse-summary::-webkit-details-marker { display: none; }
+summary.collapse-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 12px;
+}
+.collapse-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.collapse-title::before {
+  content: "▸";
+  color: var(--accent);
+  font-size: 13px;
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+details[open] > summary .collapse-title::before { transform: rotate(90deg); }
+
+/* Existing chevrons are replaced by the shared .collapse-title chevron */
+.character3d-summary::before,
+.log-title::before { content: none; }
+
+.stage-wrap > .collapse-summary,
+.controls-panel > .collapse-summary {
+  display: flex;
+  align-items: center;
+  padding: 8px 14px;
+  color: var(--muted);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+.stage-wrap > .collapse-summary { padding-left: 4px; }
+.stage-wrap:not([open]) > .collapse-summary,
+.controls-panel:not([open]) > .collapse-summary {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 12px 14px;
+}
+.stage-wrap:not([open]) > .collapse-summary { padding-left: 14px; }
+.controls-panel { margin-top: 12px; }
+.controls-panel > .controls { margin-top: 0; }
+.strip-wrap > summary.strip-head { margin-bottom: 0; }
+.strip-wrap[open] > summary.strip-head { margin-bottom: 10px; }
+
+.viewer3d-panel > summary.rendered-head,
+.rendered-panel > summary.rendered-head { cursor: pointer; }
+.viewer3d-panel:not([open]) > summary.rendered-head,
+.rendered-panel:not([open]) > summary.rendered-head { margin-bottom: 0; }
+
+/* Shutdown control */
+.shutdown-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.shutdown-btn:hover { border-color: var(--danger); color: #ffb4a8; }
+.shutdown-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px 6px 4px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 999px;
+  background: rgba(225, 93, 73, 0.08);
+}
+.shutdown-confirm-text { font-size: 13px; }
+.btn.danger {
+  background: var(--danger);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 650;
+}
+.btn.small { padding: 6px 12px; font-size: 13px; }
+
+.shutdown-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-content: center;
+  padding: 24px;
+  background: rgba(18, 17, 14, 0.92);
+}
+.shutdown-card {
+  max-width: 460px;
+  padding: 28px 32px;
+  text-align: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+}
+.shutdown-card p { color: var(--muted); margin-bottom: 0; }

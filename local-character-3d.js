@@ -1,3 +1,5 @@
+import { ComfyNodeProgress, pickRunningProgressNode } from "./comfy-progress.js";
+
 const DEFAULT_ADDRESS = "http://127.0.0.1:8188";
 const HISTORY_POLL_MS = 1000;
 const STATUS_POLL_MS = 2000;
@@ -598,15 +600,36 @@ export class LocalCharacter3dProvider {
     return data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
   }
 
-  async waitForPromptResult(promptId, clientId, onProgress, onStatus) {
+  async waitForPromptResult(promptId, clientId, onProgress, onStatus, workflow = {}) {
     return new Promise((resolve, reject) => {
       let settled = false;
       let ws = null;
       let pollTimer = null;
+      let tickTimer = null;
+      const tracker = new ComfyNodeProgress(workflow);
+      let lastLiveStatus = "";
+
+      // Refresh the live line every second so elapsed time keeps counting
+      // between ComfyUI progress events (e.g. during Volume Decoding).
+      const showLive = () => {
+        if (settled || tracker.nodeId == null) return;
+        const snap = tracker.snapshot();
+        const text = `ComfyUI: ${tracker.describe()}…`;
+        if (text !== lastLiveStatus) {
+          lastLiveStatus = text;
+          onStatus?.(text);
+        }
+        // Only the sampler's steps drive the overall bar; later stages set their own marks.
+        if (snap.max > 0 && tracker.classTypeOf(snap.nodeId) === "KSampler") {
+          onProgress?.(0.15 + Math.max(0, Math.min(1, snap.value / snap.max)) * 0.65);
+        }
+      };
 
       const cleanup = () => {
         if (pollTimer) clearInterval(pollTimer);
         pollTimer = null;
+        if (tickTimer) clearInterval(tickTimer);
+        tickTimer = null;
         if (ws) {
           try {
             ws.close();
@@ -664,24 +687,30 @@ export class LocalCharacter3dProvider {
             return;
           }
           if (msg.type === "progress" && msg.data?.prompt_id === promptId) {
-            const val = Number(msg.data.value) || 0;
-            const max = Number(msg.data.max) || 1;
-            const frac = Math.max(0, Math.min(1, val / max));
-            onProgress?.(0.15 + frac * 0.65);
-            onStatus?.(`Sculpting 3D shape (step ${val}/${max})…`);
+            const nodeId = msg.data.node != null ? String(msg.data.node) : (tracker.nodeId ?? "22");
+            tracker.setProgress(Number(msg.data.value) || 0, Number(msg.data.max) || 0, nodeId);
+            showLive();
+          } else if (msg.type === "progress_state" && msg.data?.prompt_id === promptId) {
+            const running = pickRunningProgressNode(msg.data.nodes);
+            const id = running ? (running.node_id ?? running.real_node_id ?? running.display_node_id) : null;
+            if (id != null) {
+              if (Number(running.max) > 0) {
+                tracker.setProgress(Number(running.value) || 0, Number(running.max) || 0, String(id));
+              } else {
+                tracker.setNode(String(id));
+              }
+              showLive();
+            }
           } else if (msg.type === "executing" && msg.data?.prompt_id === promptId) {
             const nodeId = msg.data.node;
-            if (nodeId === "23") {
-              onProgress?.(0.82);
-              onStatus?.("Decoding 3D voxel volume (Hunyuan3D VAE)…");
-            } else if (nodeId === "24") {
-              onProgress?.(0.9);
-              onStatus?.("Extracting surface mesh (VoxelToMesh)…");
-            } else if (nodeId === "25") {
-              onProgress?.(0.95);
-              onStatus?.("Writing .glb file…");
-            } else if (nodeId === null) {
+            if (nodeId === null) {
               checkHistory();
+            } else if (nodeId != null) {
+              tracker.setNode(String(nodeId));
+              if (String(nodeId) === "23") onProgress?.(0.82);
+              else if (String(nodeId) === "24") onProgress?.(0.9);
+              else if (String(nodeId) === "25") onProgress?.(0.95);
+              showLive();
             }
           } else if (msg.type === "execution_error" && msg.data?.prompt_id === promptId) {
             const detail = msg.data?.exception_message || "Unknown ComfyUI execution error.";
@@ -696,6 +725,7 @@ export class LocalCharacter3dProvider {
       }
 
       pollTimer = setInterval(checkHistory, HISTORY_POLL_MS);
+      tickTimer = setInterval(showLive, 1000);
     });
   }
 
@@ -760,7 +790,7 @@ export class LocalCharacter3dProvider {
     }
     this.log("info", `Queued Hunyuan3D-2mv prompt ${queued.prompt_id} (${activeViews.length} view${activeViews.length === 1 ? "" : "s"}).`);
 
-    const glbInfo = await this.waitForPromptResult(queued.prompt_id, clientId, onProgress, onStatus);
+    const glbInfo = await this.waitForPromptResult(queued.prompt_id, clientId, onProgress, onStatus, workflow);
     if (this.aborted) throw new Error("3D generation canceled.");
 
     onStatus?.("Downloading generated .glb mesh…");

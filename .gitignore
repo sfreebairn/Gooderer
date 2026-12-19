@@ -9,3 +9,4 @@ services/**
 *.msi
 __pycache__/
 *.pyc
+.gooderer-runtime.json

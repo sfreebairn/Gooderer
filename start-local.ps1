@@ -46,7 +46,10 @@ if ($Cpu) {
 
 $mainArguments = if ($useCpu) { "main.py --cpu --enable-cors-header '*'" } else { "main.py --enable-cors-header '*'" }
 $comfyArguments = "-NoExit", "-Command", "Set-Location '$ComfyDirectory'; & '$comfyPython' $mainArguments"
-Start-Process -FilePath "powershell.exe" -ArgumentList $comfyArguments
+$comfyProcess = Start-Process -FilePath "powershell.exe" -ArgumentList $comfyArguments -PassThru
+# Record the launched process IDs so Shutdown / stop-local.bat can stop them cleanly.
+if ($comfyProcess) { $env:GOODERER_COMFY_PID = [string]$comfyProcess.Id }
+$env:GOODERER_LAUNCHER_PID = [string]$PID
 
 Write-Host "Starting Gooderer..."
 if ($NoBrowser) {
