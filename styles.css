@@ -748,3 +748,439 @@ summary.log-head::-webkit-details-marker { display: none; }
 .log-panel[open] .log-hint { margin-top: 10px; }
 .log-badge.log-badge-warn { background: #b8862a; color: #1c1304; }
 .log-panel.has-warning { border-color: #b8862a; }
+
+/* Consistent collapsible container headers */
+summary.collapse-summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+summary.collapse-summary::-webkit-details-marker { display: none; }
+summary.collapse-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 12px;
+}
+.collapse-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.collapse-title::before {
+  content: "▸";
+  color: var(--accent);
+  font-size: 13px;
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+details[open] > summary .collapse-title::before { transform: rotate(90deg); }
+
+/* Existing chevrons are replaced by the shared .collapse-title chevron */
+.character3d-summary::before,
+.log-title::before { content: none; }
+
+.stage-wrap > .collapse-summary,
+.controls-panel > .collapse-summary {
+  display: flex;
+  align-items: center;
+  padding: 8px 14px;
+  color: var(--muted);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+.stage-wrap > .collapse-summary { padding-left: 4px; }
+.stage-wrap:not([open]) > .collapse-summary,
+.controls-panel:not([open]) > .collapse-summary {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 12px 14px;
+}
+.stage-wrap:not([open]) > .collapse-summary { padding-left: 14px; }
+.controls-panel { margin-top: 12px; }
+.controls-panel > .controls { margin-top: 0; }
+.strip-wrap > summary.strip-head { margin-bottom: 0; }
+.strip-wrap[open] > summary.strip-head { margin-bottom: 10px; }
+
+.viewer3d-panel > summary.rendered-head,
+.rendered-panel > summary.rendered-head { cursor: pointer; }
+.viewer3d-panel:not([open]) > summary.rendered-head,
+.rendered-panel:not([open]) > summary.rendered-head { margin-bottom: 0; }
+
+/* Shutdown control */
+.shutdown-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.shutdown-btn:hover { border-color: var(--danger); color: #ffb4a8; }
+.shutdown-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px 6px 4px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 999px;
+  background: rgba(225, 93, 73, 0.08);
+}
+.shutdown-confirm-text { font-size: 13px; }
+.btn.danger {
+  background: var(--danger);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 650;
+}
+.btn.small { padding: 6px 12px; font-size: 13px; }
+
+.shutdown-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-content: center;
+  padding: 24px;
+  background: rgba(18, 17, 14, 0.92);
+}
+.shutdown-card {
+  max-width: 460px;
+  padding: 28px 32px;
+  text-align: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+}
+.shutdown-card p { color: var(--muted); margin-bottom: 0; }
+
+/* Character 3D · Step 1 cutout preview (pause before Hunyuan3D) */
+.c3d-cutout-step {
+  margin-top: 14px;
+  padding: 14px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  background: rgba(227, 155, 43, 0.05);
+  border: 1px solid #5a4f3f;
+  border-radius: 14px;
+}
+
+.c3d-cutout-step[hidden] { display: none; }
+
+.c3d-cutout-head > strong {
+  display: block;
+  color: var(--accent);
+  font-size: 14px;
+}
+
+.c3d-cutout-note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.c3d-cutout-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.c3d-cutout-card {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.c3d-cutout-frame {
+  padding: 8px;
+  border: 1px solid #2b2721;
+  border-radius: 10px;
+  background-color: #1a1815;
+  background-image:
+    linear-gradient(45deg, #262320 25%, transparent 25%),
+    linear-gradient(-45deg, #262320 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #262320 75%),
+    linear-gradient(-45deg, transparent 75%, #262320 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+.c3d-cutout-frame img,
+.c3d-cutout-frame canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+  background: #ffffff;
+  border-radius: 4px;
+}
+
+.c3d-cutout-canvas {
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.c3d-cutout-card.is-touchup .c3d-cutout-frame {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(227, 155, 43, 0.28);
+}
+
+.c3d-cutout-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.c3d-cutout-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.c3d-cutout-edited {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(227, 155, 43, 0.18);
+  color: var(--accent);
+  border: 1px solid rgba(227, 155, 43, 0.45);
+}
+
+.c3d-cutout-edited[hidden] { display: none; }
+
+.c3d-touchup-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: rgba(24, 22, 19, 0.72);
+  border: 1px solid #4a4033;
+  border-radius: 10px;
+}
+
+.c3d-touchup-bar[hidden] { display: none; }
+
+.c3d-touchup-target {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.c3d-touchup-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.c3d-touchup-modes .btn.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #161411;
+}
+
+.c3d-brush-size-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.c3d-brush-size-field input[type="range"] {
+  width: 96px;
+  accent-color: var(--accent);
+}
+
+.c3d-brush-size-value {
+  min-width: 38px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.c3d-cutout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+@media (max-width: 760px) {
+  .c3d-cutout-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .c3d-cutout-actions .btn { flex: 1 1 100%; }
+}
+
+/* Character 3D · Step 1 large touch-up editor (zoom / pan / undo / add back) */
+.c3d-cutout-canvas { cursor: zoom-in; }
+
+.c3d-touchup-editor {
+  margin-top: 12px;
+  padding: 12px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  background: rgba(24, 22, 19, 0.72);
+  border: 1px solid #4a4033;
+  border-radius: 10px;
+}
+
+.c3d-touchup-editor[hidden] { display: none; }
+
+.c3d-touchup-editor .c3d-touchup-bar {
+  margin-top: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.c3d-touchup-tabs,
+.c3d-touchup-zoom {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.c3d-touchup-tabs .btn.is-active,
+.c3d-touchup-zoom .btn.is-active,
+.c3d-touchup-btn.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #161411;
+}
+
+.c3d-touchup-zoom .btn { min-width: 32px; }
+
+.c3d-zoom-value {
+  min-width: 46px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.c3d-touchup-hint,
+.c3d-touchup-fallback {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.c3d-touchup-fallback {
+  color: #f0c27a;
+}
+
+.c3d-touchup-fallback[hidden] { display: none; }
+
+.c3d-touchup-viewport {
+  position: relative;
+  width: min(512px, 100%);
+  max-width: 100%;
+  min-width: 0;
+  height: 512px;
+  max-height: 78vh;
+  margin: 10px auto 0;
+  overflow: auto;
+  contain: inline-size;
+  border: 1px solid #2b2721;
+  border-radius: 10px;
+  background-color: #1a1815;
+  background-image:
+    linear-gradient(45deg, #262320 25%, transparent 25%),
+    linear-gradient(-45deg, #262320 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #262320 75%),
+    linear-gradient(-45deg, transparent 75%, #262320 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  overscroll-behavior: contain;
+}
+
+.c3d-touchup-stage {
+  position: relative;
+  width: 512px;
+  height: 512px;
+}
+
+.c3d-touchup-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #ffffff;
+  cursor: none;
+  touch-action: none;
+  user-select: none;
+  image-rendering: auto;
+}
+
+.c3d-touchup-viewport.is-pan .c3d-touchup-canvas { cursor: grab; }
+.c3d-touchup-viewport.is-panning .c3d-touchup-canvas { cursor: grabbing; }
+
+.c3d-brush-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  border: 1.5px solid #111111;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.c3d-brush-cursor[data-mode="keep"] {
+  border-color: #1f7a3a;
+  box-shadow: 0 0 0 1.5px rgba(120, 230, 150, 0.95);
+}
+
+.c3d-brush-cursor[hidden] { display: none; }
+
+@media (max-width: 760px) {
+  .c3d-touchup-viewport { height: min(420px, 90vw); }
+}
+
+/* Fine (1-2 px) touch-up brushes: thinner cursor outline so the ring stays visible. */
+.c3d-brush-cursor.is-fine {
+  border-width: 1px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9);
+}
+.c3d-brush-cursor.is-fine[data-mode="keep"] {
+  box-shadow: 0 0 0 1px rgba(120, 230, 150, 0.95);
+}
+#c3d-return-touchup-btn[hidden],
+#viewer3d-return-touchup-btn[hidden] { display: none; }
+
+/* Faint-speck tools in the Step 1 touch-up editor. */
+.c3d-touchup-specks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#c3d-highlight-specks-btn.is-active {
+  background: #ff2bd6;
+  border-color: #ff2bd6;
+  color: #161a24;
+}
+.c3d-touchup-canvas.is-highlight-specks {
+  outline: 2px solid #ff2bd6;
+  outline-offset: -2px;
+}
+.c3d-specks-status {
+  font-size: 12px;
+  color: #c9bfb0;
+  opacity: 0.9;
+}
+.c3d-specks-status:empty { display: none; }

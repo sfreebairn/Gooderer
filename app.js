@@ -15,6 +15,7 @@ import {
   CHARACTER_3D_VIEWS,
   LocalCharacter3dProvider,
   prepareViewImageCanvas,
+  runBackgroundRemovalPreview,
 } from "./local-character-3d.js";
 import { GlbViewer } from "./glb-viewer.js";
 
@@ -81,6 +82,37 @@ const c3dSlotUploads = { front: null, left: null, back: null, right: null }; // 
 const c3dQualityInput = document.querySelector("#c3d-quality");
 const c3dRemoveBgInput = document.querySelector("#c3d-remove-bg");
 const c3dBuildBtn = document.querySelector("#c3d-build-btn");
+const c3dReturnTouchupBtn = document.querySelector("#c3d-return-touchup-btn");
+const viewer3dReturnTouchupBtn = document.querySelector("#viewer3d-return-touchup-btn");
+const c3dCutoutStep = document.querySelector("#c3d-cutout-step");
+const c3dCutoutGrid = document.querySelector("#c3d-cutout-grid");
+const c3dTouchupEditor = document.querySelector("#c3d-touchup-editor");
+const c3dTouchupBar = document.querySelector("#c3d-touchup-bar");
+const c3dTouchupTabs = document.querySelector("#c3d-touchup-tabs");
+const c3dTouchupFallback = document.querySelector("#c3d-touchup-fallback");
+const c3dTouchupViewport = document.querySelector("#c3d-touchup-viewport");
+const c3dTouchupStage = document.querySelector("#c3d-touchup-stage");
+const c3dTouchupCanvas = document.querySelector("#c3d-touchup-canvas");
+const c3dBrushCursor = document.querySelector("#c3d-brush-cursor");
+const c3dBrushUndoBtn = document.querySelector("#c3d-brush-undo-btn");
+const c3dZoomOutBtn = document.querySelector("#c3d-zoom-out-btn");
+const c3dZoomInBtn = document.querySelector("#c3d-zoom-in-btn");
+const c3dZoomFitBtn = document.querySelector("#c3d-zoom-fit-btn");
+const c3dZoomValue = document.querySelector("#c3d-zoom-value");
+const c3dPanBtn = document.querySelector("#c3d-pan-btn");
+const c3dTouchupTarget = document.querySelector("#c3d-touchup-target");
+const c3dBrushEraseBtn = document.querySelector("#c3d-brush-erase-btn");
+const c3dBrushKeepBtn = document.querySelector("#c3d-brush-keep-btn");
+const c3dBrushSizeInput = document.querySelector("#c3d-brush-size");
+const c3dBrushSizeValue = document.querySelector("#c3d-brush-size-value");
+const c3dBrushResetBtn = document.querySelector("#c3d-brush-reset-btn");
+const c3dBrushDoneBtn = document.querySelector("#c3d-brush-done-btn");
+const c3dHighlightSpecksBtn = document.querySelector("#c3d-highlight-specks-btn");
+const c3dCleanSpecksBtn = document.querySelector("#c3d-clean-specks-btn");
+const c3dSpecksStatus = document.querySelector("#c3d-specks-status");
+const c3dCutoutContinueBtn = document.querySelector("#c3d-cutout-continue-btn");
+const c3dCutoutOriginalsBtn = document.querySelector("#c3d-cutout-originals-btn");
+const c3dCutoutCancelBtn = document.querySelector("#c3d-cutout-cancel-btn");
 const viewer3dPanel = document.querySelector("#viewer3d-panel");
 const viewer3dMeta = document.querySelector("#viewer3d-meta");
 const viewer3dCanvas = document.querySelector("#viewer3d-canvas");
@@ -759,6 +791,7 @@ function updateButtons() {
   previewBtn.textContent = previewTimer ? "Stop" : "Preview";
   if (typeof updateCharacter3dSlots === "function") updateCharacter3dSlots();
   if (c3dBuildBtn) c3dBuildBtn.disabled = busy || !hasAnyCharacter3dView();
+  if (typeof updateReturnToTouchupButtons === "function") updateReturnToTouchupButtons();
 }
 
 function stopPreview() {
@@ -1561,7 +1594,22 @@ function selectedFrameLabel() {
     : "Selected frame";
 }
 
+let c3dLastClipSignature = null;
+
+function dismissCutoutPreviewForInputChange() {
+  if (!c3dCutoutPreview) return;
+  dismissCutoutPreview();
+  setStatus("Cutout preview cleared because the angle images changed. Click Build 3D model to preview again.");
+}
+
 function syncCharacter3dViewSelects() {
+  // Clip frames changed (added, removed, reordered, or a new selection): a paused
+  // cutout preview may no longer match what the slots resolve to.
+  const signature = `${selectedId || ""}|${items.map((item) => item.id).join(",")}`;
+  if (c3dLastClipSignature !== null && signature !== c3dLastClipSignature) {
+    dismissCutoutPreviewForInputChange();
+  }
+  c3dLastClipSignature = signature;
   const ids = new Set(items.map((item) => item.id));
   for (const viewName of CHARACTER_3D_VIEWS) {
     const select = c3dViewInputs[viewName];
@@ -1668,6 +1716,7 @@ async function setCharacter3dSlotUpload(viewName, file) {
     logEvent("warn", `Character 3D: could not read ${file.name} for the ${viewName} slot.`);
     return;
   }
+  dismissCutoutPreviewForInputChange();
   clearCharacter3dSlotUpload(viewName, { resync: false });
   const url = URL.createObjectURL(file);
   c3dSlotUploads[viewName] = { file, url, name: file.name };
@@ -1686,6 +1735,7 @@ async function setCharacter3dSlotUpload(viewName, file) {
 for (const viewName of CHARACTER_3D_VIEWS) {
   const slot = c3dSlots[viewName];
   c3dViewInputs[viewName]?.addEventListener("change", () => {
+    dismissCutoutPreviewForInputChange();
     const val = c3dViewInputs[viewName].value;
     if (val !== "__upload__" && c3dSlotUploads[viewName]) {
       clearCharacter3dSlotUpload(viewName);
@@ -1701,6 +1751,7 @@ for (const viewName of CHARACTER_3D_VIEWS) {
     if (file) await setCharacter3dSlotUpload(viewName, file);
   });
   slot.clearBtn?.addEventListener("click", () => {
+    dismissCutoutPreviewForInputChange();
     clearCharacter3dSlotUpload(viewName, { resync: false });
     if (c3dViewInputs[viewName]) c3dViewInputs[viewName].value = "";
     syncCharacter3dViewSelects();
@@ -1801,9 +1852,895 @@ function showGeneratedGlb(result, suggestedFilename) {
   viewer3dPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
+// Step 1 cutout preview waiting for Continue / Build with originals / Cancel.
+// Step 1 cutout preview waiting for Continue / Build with originals / Cancel.
+const C3D_CUTOUT_CANVAS_SIZE = 512;
+let c3dCutoutPreview = null; // { originalBlobs, views, activeView, mode, brushSize, zoom, panMode, spaceDown, parked }
+const C3D_MIN_BRUSH_SIZE = 1;
+const C3D_MAX_BRUSH_SIZE = 64;
+
+const C3D_VIEW_LABELS = { front: "Front", left: "Left", back: "Back", right: "Right" };
+const C3D_UNDO_LIMIT = 30;
+const C3D_MIN_ZOOM = 1;
+const C3D_MAX_ZOOM = 5;
+const C3D_ZOOM_STEP = 1.25;
+
+async function blobToCanvas512(blob) {
+  const canvas = document.createElement("canvas");
+  canvas.width = C3D_CUTOUT_CANVAS_SIZE;
+  canvas.height = C3D_CUTOUT_CANVAS_SIZE;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (typeof createImageBitmap === "function") {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      return canvas;
+    } finally {
+      bitmap.close();
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Could not decode cutout preview image."));
+      el.src = url;
+    });
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function cutoutPreviewParked() {
+  return Boolean(c3dCutoutPreview?.parked);
+}
+
+function touchupEditorOpen() {
+  return Boolean(c3dCutoutPreview?.activeView && !c3dCutoutPreview.parked && c3dTouchupEditor && !c3dTouchupEditor.hidden);
+}
+
+function activeCutoutView() {
+  if (!c3dCutoutPreview?.activeView) return null;
+  return c3dCutoutPreview.views[c3dCutoutPreview.activeView] || null;
+}
+
+function setCutoutTouchupMode(mode) {
+  if (!c3dCutoutPreview) return;
+  const next = mode === "keep" || mode === "addback" ? "keep" : "erase";
+  c3dCutoutPreview.mode = next;
+  if (c3dBrushEraseBtn) {
+    c3dBrushEraseBtn.classList.toggle("is-active", next === "erase");
+    c3dBrushEraseBtn.setAttribute("aria-pressed", String(next === "erase"));
+  }
+  if (c3dBrushKeepBtn) {
+    c3dBrushKeepBtn.classList.toggle("is-active", next === "keep");
+    c3dBrushKeepBtn.setAttribute("aria-pressed", String(next === "keep"));
+  }
+  if (c3dBrushCursor) c3dBrushCursor.dataset.mode = next;
+}
+
+// ---------- per-view undo history ----------
+
+function snapshotCutoutView(view) {
+  return view.ctx.getImageData(0, 0, C3D_CUTOUT_CANVAS_SIZE, C3D_CUTOUT_CANVAS_SIZE);
+}
+
+function pushCutoutUndo(view) {
+  if (!view) return;
+  view.undoStack.push(snapshotCutoutView(view));
+  if (view.undoStack.length > C3D_UNDO_LIMIT) view.undoStack.shift();
+  updateCutoutUndoButton();
+}
+
+function imageDataEquals(a, b) {
+  if (!a || !b || a.data.length !== b.data.length) return false;
+  for (let i = 0; i < a.data.length; i += 1) {
+    if (a.data[i] !== b.data[i]) return false;
+  }
+  return true;
+}
+
+// Refreshes the Edited badge from the view canvas and mirrors it into the editor.
+function syncCutoutThumbnail(view) {
+  if (!view) return;
+  const current = snapshotCutoutView(view);
+  view.dirty = !imageDataEquals(current, view.initialSnapshot);
+  view.editedBadge.hidden = !view.dirty;
+  if (c3dCutoutPreview?.activeView === view.viewName) renderCutoutEditorDisplay(current);
+}
+
+// ---------- faint specks: display-only highlight + one-click cleanup ----------
+// The per-view canvas (view.canvas) is always the real cutout: pure white
+// background plus subject pixels. Continue to 3D build exports view.canvas, so
+// the highlight colours below are only ever drawn on the editor display canvas
+// (#c3d-touchup-canvas) and can never reach Hunyuan3D.
+const C3D_SPECK_PURE_WHITE_MIN = 254;     // r, g and b all >= 254 => pure white background
+const C3D_SPECK_HIGHLIGHT_MIN = 210;      // min(r,g,b) >= 210 (not pure white) => faint speck, shown magenta
+const C3D_SPECK_FLOOD_MIN = 228;          // clean: faint pixels reachable from the white background
+const C3D_SPECK_EXTREME_MIN = 248;        // clean: extremely faint pixels anywhere
+const C3D_SPECK_DARK_BG = [22, 26, 36];   // #161a24
+const C3D_SPECK_MAGENTA = [255, 43, 214]; // #ff2bd6
+
+function highlightSpecksOn() {
+  return Boolean(c3dCutoutPreview?.highlightSpecks);
+}
+
+function isPureWhitePixel(d, i) {
+  return d[i] >= C3D_SPECK_PURE_WHITE_MIN && d[i + 1] >= C3D_SPECK_PURE_WHITE_MIN && d[i + 2] >= C3D_SPECK_PURE_WHITE_MIN;
+}
+
+// Draws a cutout snapshot onto the editor display canvas, applying the
+// high-contrast speck view when Highlight specks is on.
+function renderCutoutEditorDisplay(snapshot = null) {
+  if (!c3dTouchupCanvas) return;
+  const view = activeCutoutView();
+  if (!snapshot) {
+    if (!view) return;
+    snapshot = snapshotCutoutView(view);
+  }
+  const ctx = c3dTouchupCanvas.getContext("2d");
+  if (!highlightSpecksOn()) {
+    ctx.putImageData(snapshot, 0, 0);
+    return;
+  }
+  const src = snapshot.data;
+  const out = ctx.createImageData(snapshot.width, snapshot.height);
+  const dst = out.data;
+  for (let i = 0; i < src.length; i += 4) {
+    const r = src[i], g = src[i + 1], b = src[i + 2];
+    if (r >= C3D_SPECK_PURE_WHITE_MIN && g >= C3D_SPECK_PURE_WHITE_MIN && b >= C3D_SPECK_PURE_WHITE_MIN) {
+      dst[i] = C3D_SPECK_DARK_BG[0]; dst[i + 1] = C3D_SPECK_DARK_BG[1]; dst[i + 2] = C3D_SPECK_DARK_BG[2];
+    } else if (Math.min(r, g, b) >= C3D_SPECK_HIGHLIGHT_MIN) {
+      dst[i] = C3D_SPECK_MAGENTA[0]; dst[i + 1] = C3D_SPECK_MAGENTA[1]; dst[i + 2] = C3D_SPECK_MAGENTA[2];
+    } else {
+      dst[i] = r; dst[i + 1] = g; dst[i + 2] = b;
+    }
+    dst[i + 3] = 255;
+  }
+  ctx.putImageData(out, 0, 0);
+}
+
+function setSpecksStatus(text) {
+  if (c3dSpecksStatus) c3dSpecksStatus.textContent = text || "";
+}
+
+function setHighlightSpecks(on) {
+  if (!c3dCutoutPreview) return;
+  c3dCutoutPreview.highlightSpecks = Boolean(on);
+  c3dHighlightSpecksBtn?.classList.toggle("is-active", c3dCutoutPreview.highlightSpecks);
+  c3dHighlightSpecksBtn?.setAttribute("aria-pressed", String(c3dCutoutPreview.highlightSpecks));
+  c3dTouchupCanvas?.classList.toggle("is-highlight-specks", c3dCutoutPreview.highlightSpecks);
+  renderCutoutEditorDisplay();
+}
+
+// Cleans faint near-white background residue on one view's real cutout canvas.
+// Pass 1: flood-fill (8-connected) from pure-white pixels and the image borders
+//   into faint near-white pixels (min channel >= 228), so leftovers connected
+//   to the outer background go white while bright highlights enclosed by the
+//   subject (a bright shirt or pitcher highlight) are protected.
+// Pass 2: snap any extremely faint pixel (min channel >= 248) to white.
+// Returns the number of pixels changed.
+function cleanFaintSpecksOnView(view) {
+  const size = C3D_CUTOUT_CANVAS_SIZE;
+  const image = snapshotCutoutView(view);
+  const d = image.data;
+  const total = size * size;
+  const reached = new Uint8Array(total); // background region (pure white or connected faint)
+  const queue = new Int32Array(total);
+  let head = 0, tail = 0;
+  const minChannel = (p) => { const i = p * 4; return Math.min(d[i], d[i + 1], d[i + 2]); };
+
+  for (let p = 0; p < total; p += 1) {
+    if (isPureWhitePixel(d, p * 4)) { reached[p] = 1; queue[tail++] = p; }
+  }
+  // Border seeds: a faint pixel touching the image edge is outer background.
+  for (let k = 0; k < size; k += 1) {
+    for (const p of [k, (size - 1) * size + k, k * size, k * size + size - 1]) {
+      if (!reached[p] && minChannel(p) >= C3D_SPECK_FLOOD_MIN) { reached[p] = 1; queue[tail++] = p; }
+    }
+  }
+  while (head < tail) {
+    const p = queue[head++];
+    const x = p % size, y = (p - x) / size;
+    for (let dy = -1; dy <= 1; dy += 1) {
+      const ny = y + dy;
+      if (ny < 0 || ny >= size) continue;
+      for (let dx = -1; dx <= 1; dx += 1) {
+        const nx = x + dx;
+        if ((dx === 0 && dy === 0) || nx < 0 || nx >= size) continue;
+        const q = ny * size + nx;
+        if (reached[q] || minChannel(q) < C3D_SPECK_FLOOD_MIN) continue;
+        reached[q] = 1;
+        queue[tail++] = q;
+      }
+    }
+  }
+
+  let changed = 0;
+  for (let p = 0; p < total; p += 1) {
+    const i = p * 4;
+    const alreadyWhite = d[i] === 255 && d[i + 1] === 255 && d[i + 2] === 255;
+    if (alreadyWhite) { d[i + 3] = 255; continue; }
+    if (reached[p] || minChannel(p) >= C3D_SPECK_EXTREME_MIN) {
+      d[i] = 255; d[i + 1] = 255; d[i + 2] = 255; d[i + 3] = 255;
+      changed += 1;
+    }
+  }
+  if (changed) view.ctx.putImageData(image, 0, 0);
+  return changed;
+}
+
+function cleanFaintSpecks() {
+  const view = activeCutoutView();
+  if (!view || !c3dCutoutPreview) return;
+  pushCutoutUndo(view); // so Ctrl+Z / Undo reverts the cleanup
+  const changed = cleanFaintSpecksOnView(view);
+  if (!changed) view.undoStack.pop(); // nothing changed: drop the unused snapshot
+  syncCutoutThumbnail(view);
+  updateCutoutUndoButton();
+  const label = C3D_VIEW_LABELS[view.viewName];
+  setSpecksStatus(changed
+    ? label + ": cleaned " + changed.toLocaleString() + " faint pixel" + (changed === 1 ? "" : "s")
+    : label + ": no faint specks found");
+  if (changed) logEvent("info", "Character 3D touch-up: Clean faint specks on " + label + " turned " + changed.toLocaleString() + " faint pixel(s) to white.");
+}
+
+function updateCutoutUndoButton() {
+  if (!c3dBrushUndoBtn) return;
+  const view = activeCutoutView();
+  c3dBrushUndoBtn.disabled = !view || view.undoStack.length === 0;
+}
+
+function undoCutoutTouchup() {
+  const view = activeCutoutView();
+  if (!view || !view.undoStack.length) return false;
+  const snapshot = view.undoStack.pop();
+  view.ctx.putImageData(snapshot, 0, 0);
+  syncCutoutThumbnail(view);
+  updateCutoutUndoButton();
+  return true;
+}
+
+function resetCutoutView(viewName) {
+  if (!c3dCutoutPreview) return;
+  const view = c3dCutoutPreview.views[viewName];
+  if (!view) return;
+  pushCutoutUndo(view); // so an accidental Reset can be undone
+  view.ctx.clearRect(0, 0, C3D_CUTOUT_CANVAS_SIZE, C3D_CUTOUT_CANVAS_SIZE);
+  view.ctx.drawImage(view.cutoutSource, 0, 0, C3D_CUTOUT_CANVAS_SIZE, C3D_CUTOUT_CANVAS_SIZE);
+  syncCutoutThumbnail(view);
+  updateCutoutUndoButton();
+}
+
+function applyCutoutBrushDab(view, x, y, radius, mode) {
+  const ctx = view.ctx;
+  if (mode === "keep") {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(view.alignedOriginalSource, 0, 0, C3D_CUTOUT_CANVAS_SIZE, C3D_CUTOUT_CANVAS_SIZE);
+    ctx.restore();
+  } else {
+    ctx.save();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// 1 px / 2 px brushes are stamped as exact pixels (an anti-aliased circle
+// would leave a partial, blurry dab or nothing at all at this size).
+// 1 px: the single pixel under the pointer. 2 px: the 2x2 block centred on it.
+function stampFineBrushPixel(view, px, py, mode) {
+  if (px < 0 || py < 0 || px >= C3D_CUTOUT_CANVAS_SIZE || py >= C3D_CUTOUT_CANVAS_SIZE) return;
+  if (mode === "keep") {
+    view.ctx.drawImage(view.alignedOriginalSource, px, py, 1, 1, px, py, 1, 1);
+  } else {
+    view.ctx.fillStyle = "#ffffff";
+    view.ctx.fillRect(px, py, 1, 1);
+  }
+}
+
+function stampFineBrush(view, x, y, size, mode) {
+  if (size <= 1) {
+    stampFineBrushPixel(view, Math.floor(x), Math.floor(y), mode);
+    return;
+  }
+  const left = Math.floor(x - 0.5);
+  const top = Math.floor(y - 0.5);
+  for (let dy = 0; dy < 2; dy += 1) {
+    for (let dx = 0; dx < 2; dx += 1) stampFineBrushPixel(view, left + dx, top + dy, mode);
+  }
+}
+
+function applyCutoutBrushStroke(view, from, to, brushSize, mode) {
+  const size = Math.max(C3D_MIN_BRUSH_SIZE, Math.min(C3D_MAX_BRUSH_SIZE, Number(brushSize) || 28));
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dist = Math.hypot(dx, dy);
+  if (size <= 2) {
+    const steps = Math.max(1, Math.ceil(dist / 0.5));
+    for (let i = 0; i <= steps; i += 1) {
+      const t = i / steps;
+      stampFineBrush(view, from.x + dx * t, from.y + dy * t, size, mode);
+    }
+    syncCutoutThumbnail(view);
+    return;
+  }
+  const radius = size / 2;
+  const step = Math.max(1, radius * 0.35);
+  const steps = Math.max(1, Math.ceil(dist / step));
+  for (let i = 0; i <= steps; i += 1) {
+    const t = steps === 0 ? 1 : i / steps;
+    applyCutoutBrushDab(view, from.x + dx * t, from.y + dy * t, radius, mode);
+  }
+  syncCutoutThumbnail(view);
+}
+
+// Maps a pointer event to 512x512 canvas pixels using the canvas's current
+// displayed size (getBoundingClientRect already reflects CSS zoom and scrolling).
+function canvasPointerCoords(canvas, event) {
+  const rect = canvas.getBoundingClientRect();
+  const width = rect.width || C3D_CUTOUT_CANVAS_SIZE;
+  const height = rect.height || C3D_CUTOUT_CANVAS_SIZE;
+  return {
+    x: ((event.clientX - rect.left) / width) * canvas.width,
+    y: ((event.clientY - rect.top) / height) * canvas.height,
+  };
+}
+
+// ---------- zoom / pan ----------
+
+function touchupFitSize() {
+  if (!c3dTouchupViewport) return C3D_CUTOUT_CANVAS_SIZE;
+  // offsetWidth/Height minus borders = padding box including any scrollbar area,
+  // so appearing scrollbars don't shrink the 100% (Fit) size.
+  const style = getComputedStyle(c3dTouchupViewport);
+  const borderX = (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
+  const borderY = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
+  const w = c3dTouchupViewport.offsetWidth - borderX;
+  const h = c3dTouchupViewport.offsetHeight - borderY;
+  const size = Math.floor(Math.min(w || C3D_CUTOUT_CANVAS_SIZE, h || C3D_CUTOUT_CANVAS_SIZE));
+  return Math.max(64, size);
+}
+
+function applyCutoutZoomLayout() {
+  if (!c3dCutoutPreview || !c3dTouchupStage) return;
+  const zoom = c3dCutoutPreview.zoom || 1;
+  const size = Math.round(touchupFitSize() * zoom);
+  c3dTouchupStage.style.width = `${size}px`;
+  c3dTouchupStage.style.height = `${size}px`;
+  if (c3dZoomValue) c3dZoomValue.textContent = `${Math.round(zoom * 100)}%`;
+  if (c3dZoomOutBtn) c3dZoomOutBtn.disabled = zoom <= C3D_MIN_ZOOM + 1e-6;
+  if (c3dZoomInBtn) c3dZoomInBtn.disabled = zoom >= C3D_MAX_ZOOM - 1e-6;
+}
+
+// Zooms to `nextZoom`, keeping the canvas point under (clientX, clientY) fixed
+// (or the viewport centre when no anchor is given).
+function setCutoutZoom(nextZoom, anchor = null) {
+  if (!c3dCutoutPreview || !c3dTouchupViewport || !c3dTouchupCanvas) return;
+  const clamped = Math.max(C3D_MIN_ZOOM, Math.min(C3D_MAX_ZOOM, nextZoom));
+  const rect = c3dTouchupCanvas.getBoundingClientRect();
+  const vpRect = c3dTouchupViewport.getBoundingClientRect();
+  const ax = anchor ? anchor.clientX : vpRect.left + vpRect.width / 2;
+  const ay = anchor ? anchor.clientY : vpRect.top + vpRect.height / 2;
+  const fx = rect.width ? (ax - rect.left) / rect.width : 0.5;
+  const fy = rect.height ? (ay - rect.top) / rect.height : 0.5;
+  c3dCutoutPreview.zoom = clamped;
+  applyCutoutZoomLayout();
+  const newRect = c3dTouchupCanvas.getBoundingClientRect();
+  c3dTouchupViewport.scrollLeft += newRect.left + fx * newRect.width - ax;
+  c3dTouchupViewport.scrollTop += newRect.top + fy * newRect.height - ay;
+  if (clamped <= C3D_MIN_ZOOM + 1e-6) {
+    c3dTouchupViewport.scrollLeft = 0;
+    c3dTouchupViewport.scrollTop = 0;
+  }
+  updateBrushCursorSize();
+}
+
+function fitCutoutZoom() {
+  if (!c3dCutoutPreview) return;
+  c3dCutoutPreview.zoom = 1;
+  applyCutoutZoomLayout();
+  if (c3dTouchupViewport) {
+    c3dTouchupViewport.scrollLeft = 0;
+    c3dTouchupViewport.scrollTop = 0;
+  }
+  updateBrushCursorSize();
+}
+
+function touchupPanActive() {
+  return Boolean(c3dCutoutPreview && (c3dCutoutPreview.panMode || c3dCutoutPreview.spaceDown));
+}
+
+function setCutoutPanMode(on) {
+  if (!c3dCutoutPreview) return;
+  c3dCutoutPreview.panMode = Boolean(on);
+  c3dPanBtn?.classList.toggle("is-active", c3dCutoutPreview.panMode);
+  c3dPanBtn?.setAttribute("aria-pressed", String(c3dCutoutPreview.panMode));
+  updateTouchupCursorClass();
+}
+
+function updateTouchupCursorClass() {
+  if (!c3dTouchupViewport) return;
+  c3dTouchupViewport.classList.toggle("is-pan", touchupPanActive());
+}
+
+function updateBrushCursorSize() {
+  if (!c3dBrushCursor || !c3dTouchupCanvas || !c3dCutoutPreview) return;
+  const rect = c3dTouchupCanvas.getBoundingClientRect();
+  const scale = (rect.width || C3D_CUTOUT_CANVAS_SIZE) / C3D_CUTOUT_CANVAS_SIZE;
+  const brushSize = Math.max(C3D_MIN_BRUSH_SIZE, c3dCutoutPreview.brushSize || 28);
+  // Keep a 1-2 px brush visible at low zoom, but never draw it larger than the
+  // pixels it will paint once zoomed in (300-500%).
+  const diameter = Math.max(Math.min(3, brushSize * scale + 1), brushSize * scale);
+  c3dBrushCursor.style.width = `${diameter}px`;
+  c3dBrushCursor.style.height = `${diameter}px`;
+  c3dBrushCursor.classList.toggle("is-fine", diameter < 8);
+}
+
+function moveBrushCursor(event) {
+  if (!c3dBrushCursor || !c3dTouchupStage) return;
+  if (touchupPanActive()) {
+    c3dBrushCursor.hidden = true;
+    return;
+  }
+  const stageRect = c3dTouchupStage.getBoundingClientRect();
+  updateBrushCursorSize();
+  const diameter = parseFloat(c3dBrushCursor.style.width) || 10;
+  c3dBrushCursor.style.left = `${event.clientX - stageRect.left - diameter / 2}px`;
+  c3dBrushCursor.style.top = `${event.clientY - stageRect.top - diameter / 2}px`;
+  c3dBrushCursor.hidden = false;
+}
+
+// ---------- view switching ----------
+
+function setCutoutTouchupView(viewName) {
+  if (!c3dCutoutPreview) return;
+  const resolved = viewName && c3dCutoutPreview.views[viewName] ? viewName : null;
+  c3dCutoutPreview.activeView = resolved;
+  for (const [name, view] of Object.entries(c3dCutoutPreview.views)) {
+    const active = name === resolved;
+    view.card.classList.toggle("is-touchup", active);
+    view.touchupBtn.classList.toggle("is-active", active);
+    view.touchupBtn.setAttribute("aria-pressed", String(active));
+    if (view.tabBtn) {
+      view.tabBtn.classList.toggle("is-active", active);
+      view.tabBtn.setAttribute("aria-selected", String(active));
+    }
+  }
+  if (c3dTouchupEditor) c3dTouchupEditor.hidden = !resolved;
+  if (c3dBrushCursor) c3dBrushCursor.hidden = true;
+  if (resolved) {
+    const view = c3dCutoutPreview.views[resolved];
+    if (c3dTouchupTarget) c3dTouchupTarget.textContent = `Touching up: ${C3D_VIEW_LABELS[resolved]}`;
+    if (c3dBrushResetBtn) c3dBrushResetBtn.textContent = `Reset ${C3D_VIEW_LABELS[resolved]}`;
+    if (c3dTouchupCanvas) {
+      c3dTouchupCanvas.setAttribute("aria-label", `${C3D_VIEW_LABELS[resolved]} view touch-up editor`);
+      renderCutoutEditorDisplay(snapshotCutoutView(view));
+    }
+    setSpecksStatus("");
+    if (c3dTouchupFallback) c3dTouchupFallback.hidden = view.hasAlignedOriginal;
+    applyCutoutZoomLayout();
+    updateCutoutUndoButton();
+  } else {
+    c3dCutoutPreview.spaceDown = false;
+    updateTouchupCursorClass();
+  }
+}
+
+// Shows the "Return to touch-up" buttons only while saved Step 1 cutouts exist
+// and the Step 1 preview is parked (hidden after Continue to 3D build).
+function updateReturnToTouchupButtons() {
+  const show = cutoutPreviewParked();
+  for (const btn of [c3dReturnTouchupBtn, viewer3dReturnTouchupBtn]) {
+    if (!btn) continue;
+    btn.hidden = !show;
+    btn.disabled = busy;
+  }
+}
+
+// Hides the Step 1 cutout preview after Continue without discarding anything:
+// the cutout canvases (with touch-up edits), aligned originals, Edited badges,
+// per-view undo stacks, active view, brush and zoom settings all stay in memory.
+function parkCutoutPreview() {
+  if (!c3dCutoutPreview) return;
+  c3dCutoutPreview.parked = true;
+  c3dCutoutPreview.spaceDown = false;
+  if (c3dBrushCursor) c3dBrushCursor.hidden = true;
+  if (c3dCutoutStep) c3dCutoutStep.hidden = true;
+  updateReturnToTouchupButtons();
+}
+
+function returnToCutoutTouchup() {
+  if (busy || !c3dCutoutPreview) return;
+  c3dCutoutPreview.parked = false;
+  for (const view of Object.values(c3dCutoutPreview.views)) syncCutoutThumbnail(view);
+  if (c3dCutoutPreview.activeView) setCutoutTouchupView(c3dCutoutPreview.activeView);
+  updateCutoutUndoButton();
+  if (c3dCutoutStep) {
+    c3dCutoutStep.hidden = false;
+    c3dCutoutStep.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  updateReturnToTouchupButtons();
+  logEvent("info", "Character 3D: returned to the Step 1 touch-up with earlier edits and undo history intact.");
+  setStatus("Back at Step 1 — your earlier touch-up edits and undo history are intact. Adjust the cutouts, then Continue to 3D build again.");
+}
+
+function dismissCutoutPreview() {
+  c3dCutoutPreview = null;
+  c3dCutoutGrid?.replaceChildren();
+  c3dTouchupTabs?.replaceChildren();
+  if (c3dTouchupEditor) c3dTouchupEditor.hidden = true;
+  if (c3dTouchupFallback) c3dTouchupFallback.hidden = true;
+  if (c3dBrushCursor) c3dBrushCursor.hidden = true;
+  if (c3dCutoutStep) c3dCutoutStep.hidden = true;
+  updateReturnToTouchupButtons();
+}
+
+async function showCutoutPreview(originalBlobs, cutouts) {
+  dismissCutoutPreview();
+  const views = {};
+  const initialBrushSize = Number(c3dBrushSizeInput?.value || 28) || 28;
+  if (c3dBrushSizeValue) c3dBrushSizeValue.textContent = `${initialBrushSize} px`;
+
+  for (const viewName of CHARACTER_3D_VIEWS) {
+    const cutout = cutouts?.[viewName];
+    if (!cutout?.blob) continue;
+    const cutoutSource = await blobToCanvas512(cutout.blob);
+    // Add back restores from the unmasked aligned original when the updated
+    // GoodererRemoveBackground node provided it; otherwise from the initial AI
+    // cutout, so Add back still undoes anything the Erase brush removed.
+    const hasAlignedOriginal = Boolean(cutout.alignedOriginalBlob);
+    const alignedOriginalSource = hasAlignedOriginal
+      ? await blobToCanvas512(cutout.alignedOriginalBlob)
+      : cutoutSource;
+
+    const card = document.createElement("figure");
+    card.className = "c3d-cutout-card";
+    card.dataset.view = viewName;
+
+    const frame = document.createElement("div");
+    frame.className = "c3d-cutout-frame";
+
+    const canvas = document.createElement("canvas");
+    canvas.width = C3D_CUTOUT_CANVAS_SIZE;
+    canvas.height = C3D_CUTOUT_CANVAS_SIZE;
+    canvas.className = "c3d-cutout-canvas";
+    canvas.dataset.view = viewName;
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", `${C3D_VIEW_LABELS[viewName]} view after AI background removal`);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(cutoutSource, 0, 0, C3D_CUTOUT_CANVAS_SIZE, C3D_CUTOUT_CANVAS_SIZE);
+    frame.append(canvas);
+
+    const foot = document.createElement("figcaption");
+    foot.className = "c3d-cutout-card-foot";
+
+    const label = document.createElement("span");
+    label.className = "c3d-cutout-label";
+    label.textContent = C3D_VIEW_LABELS[viewName];
+
+    const editedBadge = document.createElement("span");
+    editedBadge.className = "c3d-cutout-edited";
+    editedBadge.textContent = "Edited";
+    editedBadge.hidden = true;
+    label.append(editedBadge);
+
+    const touchupBtn = document.createElement("button");
+    touchupBtn.type = "button";
+    touchupBtn.className = "btn small ghost c3d-touchup-btn";
+    touchupBtn.dataset.view = viewName;
+    touchupBtn.textContent = "Touch up";
+    touchupBtn.setAttribute("aria-pressed", "false");
+
+    foot.append(label, touchupBtn);
+    card.append(frame, foot);
+    if (c3dCutoutGrid) c3dCutoutGrid.append(card);
+
+    const tabBtn = document.createElement("button");
+    tabBtn.type = "button";
+    tabBtn.className = "btn small ghost c3d-touchup-tab";
+    tabBtn.dataset.view = viewName;
+    tabBtn.setAttribute("role", "tab");
+    tabBtn.setAttribute("aria-selected", "false");
+    tabBtn.textContent = C3D_VIEW_LABELS[viewName];
+    c3dTouchupTabs?.append(tabBtn);
+
+    const viewState = {
+      viewName,
+      canvas,
+      ctx,
+      card,
+      touchupBtn,
+      tabBtn,
+      editedBadge,
+      cutoutBlob: cutout.blob,
+      cutoutSource,
+      alignedOriginalSource,
+      hasAlignedOriginal,
+      dirty: false,
+      undoStack: [],
+      initialSnapshot: null,
+    };
+    viewState.initialSnapshot = snapshotCutoutView(viewState);
+    views[viewName] = viewState;
+
+    const openThisView = () => {
+      if (!c3dCutoutPreview) return;
+      setCutoutTouchupView(viewName);
+      c3dTouchupEditor?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+    touchupBtn.addEventListener("click", () => {
+      if (!c3dCutoutPreview) return;
+      if (c3dCutoutPreview.activeView === viewName) {
+        setCutoutTouchupView(null);
+        return;
+      }
+      openThisView();
+    });
+    tabBtn.addEventListener("click", openThisView);
+    // Clicking a thumbnail opens (or switches) the large editor for that view.
+    canvas.addEventListener("click", openThisView);
+  }
+
+  c3dCutoutPreview = {
+    originalBlobs,
+    views,
+    activeView: null,
+    mode: "erase",
+    brushSize: initialBrushSize,
+    zoom: 1,
+    panMode: false,
+    spaceDown: false,
+    parked: false,
+    highlightSpecks: false,
+  };
+  setHighlightSpecks(false);
+  setSpecksStatus("");
+  updateReturnToTouchupButtons();
+  setCutoutTouchupMode("erase");
+  setCutoutPanMode(false);
+  if (c3dCutoutStep) {
+    c3dCutoutStep.hidden = false;
+    c3dCutoutStep.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+}
+
+// ---------- large editor pointer / wheel / keyboard handling ----------
+
+function wireCutoutTouchupEditor() {
+  if (!c3dTouchupCanvas || !c3dTouchupViewport) return;
+  let drawing = false;
+  let activePointerId = null;
+  let lastPos = null;
+  let panning = null; // { pointerId, x, y, scrollLeft, scrollTop }
+
+  const endStroke = (event) => {
+    if (panning && event.pointerId === panning.pointerId) {
+      panning = null;
+      c3dTouchupViewport.classList.remove("is-panning");
+      try { c3dTouchupCanvas.releasePointerCapture(event.pointerId); } catch { /* ignore */ }
+      return;
+    }
+    if (!drawing) return;
+    if (activePointerId !== null && event.pointerId !== activePointerId) return;
+    drawing = false;
+    activePointerId = null;
+    lastPos = null;
+    try { c3dTouchupCanvas.releasePointerCapture(event.pointerId); } catch { /* ignore */ }
+  };
+
+  c3dTouchupCanvas.addEventListener("pointerdown", (event) => {
+    const view = activeCutoutView();
+    if (!view || !touchupEditorOpen()) return;
+    const wantsPan = event.button === 1 || (event.button === 0 && touchupPanActive());
+    if (wantsPan) {
+      event.preventDefault();
+      panning = {
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        scrollLeft: c3dTouchupViewport.scrollLeft,
+        scrollTop: c3dTouchupViewport.scrollTop,
+      };
+      c3dTouchupViewport.classList.add("is-panning");
+      try { c3dTouchupCanvas.setPointerCapture(event.pointerId); } catch { /* synthetic */ }
+      return;
+    }
+    if (event.button !== 0 && event.pointerType === "mouse") return;
+    event.preventDefault();
+    pushCutoutUndo(view);
+    drawing = true;
+    activePointerId = event.pointerId;
+    try { c3dTouchupCanvas.setPointerCapture(event.pointerId); } catch { /* synthetic */ }
+    const pos = canvasPointerCoords(c3dTouchupCanvas, event);
+    lastPos = pos;
+    applyCutoutBrushStroke(view, pos, pos, c3dCutoutPreview.brushSize, c3dCutoutPreview.mode);
+    moveBrushCursor(event);
+  });
+
+  c3dTouchupCanvas.addEventListener("pointermove", (event) => {
+    if (panning && event.pointerId === panning.pointerId) {
+      event.preventDefault();
+      c3dTouchupViewport.scrollLeft = panning.scrollLeft - (event.clientX - panning.x);
+      c3dTouchupViewport.scrollTop = panning.scrollTop - (event.clientY - panning.y);
+      return;
+    }
+    moveBrushCursor(event);
+    if (!drawing || !c3dCutoutPreview) return;
+    if (activePointerId !== null && event.pointerId !== activePointerId) return;
+    const view = activeCutoutView();
+    if (!view) return;
+    event.preventDefault();
+    const pos = canvasPointerCoords(c3dTouchupCanvas, event);
+    applyCutoutBrushStroke(view, lastPos || pos, pos, c3dCutoutPreview.brushSize, c3dCutoutPreview.mode);
+    lastPos = pos;
+  });
+
+  c3dTouchupCanvas.addEventListener("pointerup", endStroke);
+  c3dTouchupCanvas.addEventListener("pointercancel", endStroke);
+  c3dTouchupCanvas.addEventListener("pointerleave", () => {
+    if (c3dBrushCursor && !drawing) c3dBrushCursor.hidden = true;
+  });
+  c3dTouchupCanvas.addEventListener("pointerenter", (event) => moveBrushCursor(event));
+  // Middle-click autoscroll would fight middle-drag panning.
+  c3dTouchupCanvas.addEventListener("mousedown", (event) => {
+    if (event.button === 1) event.preventDefault();
+  });
+  c3dTouchupCanvas.addEventListener("auxclick", (event) => {
+    if (event.button === 1) event.preventDefault();
+  });
+
+  c3dTouchupViewport.addEventListener("wheel", (event) => {
+    if (!touchupEditorOpen()) return;
+    event.preventDefault();
+    const factor = Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.05 : 0.0015));
+    setCutoutZoom((c3dCutoutPreview.zoom || 1) * factor, { clientX: event.clientX, clientY: event.clientY });
+    moveBrushCursor(event);
+  }, { passive: false });
+
+  if (c3dTouchupEditor) {
+    c3dTouchupEditor.addEventListener("wheel", (event) => {
+      if (!touchupEditorOpen() || !event.ctrlKey) return;
+      event.preventDefault();
+    }, { passive: false });
+  }
+
+  window.addEventListener("keydown", (event) => {
+    if (!touchupEditorOpen()) return;
+    const target = event.target;
+    const typing = Boolean(target && (target.isContentEditable
+      || target.tagName === "TEXTAREA" || target.tagName === "SELECT"
+      || (target.tagName === "INPUT" && target.type !== "range")));
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && String(event.key).toLowerCase() === "z" && !event.shiftKey) {
+      if (typing) return;
+      event.preventDefault();
+      undoCutoutTouchup();
+      return;
+    }
+    if (event.code === "Space" && !typing && !event.ctrlKey && !event.metaKey) {
+      // Don't swallow Space on focused buttons (it activates them).
+      if (target && target.tagName === "BUTTON") return;
+      event.preventDefault();
+      if (!c3dCutoutPreview.spaceDown) {
+        c3dCutoutPreview.spaceDown = true;
+        updateTouchupCursorClass();
+        if (c3dBrushCursor) c3dBrushCursor.hidden = true;
+      }
+    }
+  });
+  window.addEventListener("keyup", (event) => {
+    if (event.code === "Space" && c3dCutoutPreview?.spaceDown) {
+      c3dCutoutPreview.spaceDown = false;
+      updateTouchupCursorClass();
+    }
+  });
+  window.addEventListener("blur", () => {
+    if (c3dCutoutPreview?.spaceDown) {
+      c3dCutoutPreview.spaceDown = false;
+      updateTouchupCursorClass();
+    }
+  });
+  window.addEventListener("resize", () => {
+    if (touchupEditorOpen()) applyCutoutZoomLayout();
+  });
+}
+
+async function prepareCharacter3dViewBlobs(viewSources, currentJob) {
+  const cleanup = cleanupSettings();
+  let cleanedCanvases = null;
+  const usesClipFrames = Object.values(viewSources).some((v) => v.kind === "clip");
+  if (usesClipFrames && items.length && cleanupActive(cleanup)) {
+    setStatus("Applying frame cleanup to character views…");
+    const { width, height } = outputSize();
+    const processed = await getCleanedFrames(width, height, cleanup);
+    if (currentJob !== jobId) return null;
+    cleanedCanvases = processed?.canvases || null;
+  }
+
+  const viewBlobs = {};
+  for (const viewName of CHARACTER_3D_VIEWS) {
+    const source = viewSources[viewName];
+    if (!source) continue;
+    setStatus(`Preparing ${viewName} view…`);
+    const idx = source.kind === "clip" ? items.findIndex((entry) => entry.id === source.item.id) : -1;
+    const cleanedCanvas = cleanedCanvases && idx >= 0 ? cleanedCanvases[idx] : null;
+    let preparedCanvas;
+    if (cleanedCanvas) {
+      preparedCanvas = prepareViewImageCanvas(cleanedCanvas, { size: 512, removeSolidBackground: false });
+    } else {
+      const bitmap = await createImageBitmap(source.kind === "clip" ? source.item.file : source.file);
+      try {
+        preparedCanvas = prepareViewImageCanvas(bitmap, { size: 512, removeSolidBackground: false });
+      } finally {
+        bitmap.close();
+      }
+    }
+    if (currentJob !== jobId) return null;
+    viewBlobs[viewName] = await canvasToPngBlob(preparedCanvas);
+  }
+  return viewBlobs;
+}
+
+// Runs Hunyuan3D. `inputLabel` is only used for the log.
+async function runCharacter3dBuild(viewBlobs, { removeBackground, currentJob, inputLabel }) {
+  const quality = c3dQualityInput?.value === "detail" ? "detail" : "fast";
+  const glbFilename = normalizeGlbFilename(filenameInput.value);
+  const provider = new LocalCharacter3dProvider({
+    address: comfyAddressInput.value,
+    onLog: logEvent,
+  });
+  activeProvider = provider;
+  logEvent("info", "Character 3D: starting Hunyuan3D-2mv build.", {
+    quality,
+    removeBackground: Boolean(removeBackground),
+    input: inputLabel,
+    views: Object.keys(viewBlobs),
+  });
+
+  const result = await provider.generateGlb(
+    viewBlobs,
+    {
+      quality,
+      removeBackground,
+      onProgress: (fraction) => {
+        if (currentJob === jobId) setProgress(fraction, 1);
+      },
+    },
+    (message) => {
+      if (currentJob === jobId) setStatus(message);
+    },
+  );
+
+  if (currentJob !== jobId) {
+    logEvent("warn", "Character 3D build was canceled.");
+    return;
+  }
+
+  setProgress(1, 1);
+  setStatus(`3D model ready (${formatBytes(result.blob.size)}) — spin below or click Save .glb.`);
+  logEvent("info", `Character 3D finished: ${result.filename} (${formatBytes(result.blob.size)}).`, {
+    checkpoint: result.checkpoint,
+    views: result.views,
+    preset: result.preset.label,
+    input: inputLabel,
+  });
+  showGeneratedGlb(result, glbFilename);
+}
+
 async function buildCharacter3d() {
   if (busy) return;
   stopPreview();
+  dismissCutoutPreview();
 
   const viewSources = {};
   for (const viewName of CHARACTER_3D_VIEWS) {
@@ -1818,7 +2755,6 @@ async function buildCharacter3d() {
   const quality = c3dQualityInput?.value === "detail" ? "detail" : "fast";
   const removeBackground = c3dRemoveBgInput ? Boolean(c3dRemoveBgInput.checked) : true;
   const cleanup = cleanupSettings();
-  const glbFilename = normalizeGlbFilename(filenameInput.value);
 
   const currentJob = ++jobId;
   busy = true;
@@ -1829,76 +2765,48 @@ async function buildCharacter3d() {
     views: Object.fromEntries(Object.entries(viewSources).map(([k, v]) => [k, `${v.name} (${v.kind === "upload" ? "uploaded" : "clip"})`])),
     quality,
     autoRemoveBackgroundAi: removeBackground,
+    cutoutPreviewStep: removeBackground,
     cleanup: describeCleanupSettings(cleanup),
     comfyAddress: comfyAddressInput.value,
   });
 
   try {
-    let cleanedCanvases = null;
-    const usesClipFrames = Object.values(viewSources).some((v) => v.kind === "clip");
-    if (usesClipFrames && items.length && cleanupActive(cleanup)) {
-      setStatus("Applying frame cleanup to character views…");
-      const { width, height } = outputSize();
-      const processed = await getCleanedFrames(width, height, cleanup);
-      if (currentJob !== jobId) return;
-      cleanedCanvases = processed?.canvases || null;
-    }
+    const viewBlobs = await prepareCharacter3dViewBlobs(viewSources, currentJob);
+    if (!viewBlobs || currentJob !== jobId) return;
 
-    const viewBlobs = {};
-    for (const viewName of CHARACTER_3D_VIEWS) {
-      const source = viewSources[viewName];
-      if (!source) continue;
-      setStatus(`Preparing ${viewName} view…`);
-      const idx = source.kind === "clip" ? items.findIndex((entry) => entry.id === source.item.id) : -1;
-      const cleanedCanvas = cleanedCanvases && idx >= 0 ? cleanedCanvases[idx] : null;
-      let preparedCanvas;
-      if (cleanedCanvas) {
-        preparedCanvas = prepareViewImageCanvas(cleanedCanvas, { size: 512, removeSolidBackground: false });
-      } else {
-        const bitmap = await createImageBitmap(source.kind === "clip" ? source.item.file : source.file);
-        try {
-          preparedCanvas = prepareViewImageCanvas(bitmap, { size: 512, removeSolidBackground: false });
-        } finally {
-          bitmap.close();
-        }
-      }
-      if (currentJob !== jobId) return;
-      viewBlobs[viewName] = await canvasToPngBlob(preparedCanvas);
-    }
-
-    const provider = new LocalCharacter3dProvider({
-      address: comfyAddressInput.value,
-      onLog: logEvent,
-    });
-    activeProvider = provider;
-
-    const result = await provider.generateGlb(
-      viewBlobs,
-      {
-        quality,
-        removeBackground,
+    if (removeBackground) {
+      // Step 1: CPU-only AI background removal, then pause for review.
+      const preview = await runBackgroundRemovalPreview({
+        address: comfyAddressInput.value,
+        views: viewBlobs,
+        onProvider: (provider) => {
+          if (currentJob === jobId) activeProvider = provider;
+        },
         onProgress: (fraction) => {
           if (currentJob === jobId) setProgress(fraction, 1);
         },
-      },
-      (message) => {
-        if (currentJob === jobId) setStatus(message);
-      },
-    );
-
-    if (currentJob !== jobId) {
-      logEvent("warn", "Character 3D build was canceled.");
+        onStatus: (message) => {
+          if (currentJob === jobId) setStatus(message);
+        },
+      });
+      if (currentJob !== jobId) {
+        logEvent("warn", "Character 3D cutout preview was canceled.");
+        return;
+      }
+      await showCutoutPreview(viewBlobs, preview.cutouts);
+      setStatus("Step 1 done — review or touch up the cutouts below, then Continue to 3D build, build with the originals, or Cancel.");
+      logEvent("info", "Character 3D paused after Step 1 (cutout preview). Waiting for Continue, originals, or Cancel.", {
+        promptId: preview.promptId,
+        views: Object.keys(preview.cutouts),
+      });
       return;
     }
 
-    setProgress(1, 1);
-    setStatus(`3D model ready (${formatBytes(result.blob.size)}) — spin below or click Save .glb.`);
-    logEvent("info", `Character 3D finished: ${result.filename} (${formatBytes(result.blob.size)}).`, {
-      checkpoint: result.checkpoint,
-      views: result.views,
-      preset: result.preset.label,
+    await runCharacter3dBuild(viewBlobs, {
+      removeBackground: false,
+      currentJob,
+      inputLabel: "original views (AI background removal off)",
     });
-    showGeneratedGlb(result, glbFilename);
   } catch (error) {
     if (currentJob === jobId) {
       const message = error instanceof Error ? error.message : String(error || "3D generation failed.");
@@ -1916,12 +2824,112 @@ async function buildCharacter3d() {
   }
 }
 
+async function continueCharacter3dFromCutouts(useCutouts) {
+  if (busy || !c3dCutoutPreview) return;
+  const pending = c3dCutoutPreview;
+  let viewBlobs;
+  let touchedUpViews = [];
+  if (useCutouts) {
+    viewBlobs = {};
+    for (const viewName of CHARACTER_3D_VIEWS) {
+      const view = pending.views[viewName];
+      if (!view) continue;
+      if (view.dirty) touchedUpViews.push(viewName);
+      viewBlobs[viewName] = await canvasToPngBlob(view.canvas);
+    }
+  } else {
+    viewBlobs = pending.originalBlobs;
+  }
+  // Keep the cutouts and touch-up edits so the user can Return to touch-up
+  // after inspecting the 3D render and rebuild without re-running BiRefNet.
+  parkCutoutPreview();
+  stopPreview();
+
+  const currentJob = ++jobId;
+  busy = true;
+  updateButtons();
+  setProgress(0, 1);
+  setStatus(useCutouts
+    ? "Step 2: building the 3D model from the approved cutouts…"
+    : "Step 2: building the 3D model from the original views (cutouts skipped)…");
+
+  try {
+    const cutoutLabel = touchedUpViews.length
+      ? `approved Step 1 cutouts (touched up: ${touchedUpViews.join(", ")})`
+      : "approved Step 1 cutouts";
+    await runCharacter3dBuild(viewBlobs, {
+      removeBackground: false,
+      currentJob,
+      inputLabel: useCutouts ? cutoutLabel : "original views (cutouts skipped)",
+    });
+  } catch (error) {
+    if (currentJob === jobId) {
+      const message = error instanceof Error ? error.message : String(error || "3D generation failed.");
+      logEvent("error", "Character 3D build failed.", error instanceof Error ? (error.stack || message) : message);
+      setStatus(`3D build failed: ${message.split("\n")[0]} See the Log below for details.`, true);
+      revealLog();
+    }
+  } finally {
+    if (currentJob === jobId) {
+      activeProvider = null;
+      busy = false;
+      clearProgress();
+      updateButtons();
+    }
+  }
+}
+
+c3dBrushEraseBtn?.addEventListener("click", () => setCutoutTouchupMode("erase"));
+c3dBrushKeepBtn?.addEventListener("click", () => setCutoutTouchupMode("keep"));
+c3dBrushSizeInput?.addEventListener("input", () => {
+  const size = Math.max(C3D_MIN_BRUSH_SIZE, Math.min(C3D_MAX_BRUSH_SIZE, Number(c3dBrushSizeInput.value) || 28));
+  if (c3dBrushSizeValue) c3dBrushSizeValue.textContent = `${size} px`;
+  if (c3dCutoutPreview) c3dCutoutPreview.brushSize = size;
+  updateBrushCursorSize();
+});
+c3dBrushResetBtn?.addEventListener("click", () => {
+  if (!c3dCutoutPreview?.activeView) return;
+  resetCutoutView(c3dCutoutPreview.activeView);
+});
+c3dBrushDoneBtn?.addEventListener("click", () => setCutoutTouchupView(null));
+c3dBrushUndoBtn?.addEventListener("click", () => undoCutoutTouchup());
+c3dHighlightSpecksBtn?.addEventListener("click", () => {
+  if (c3dCutoutPreview) setHighlightSpecks(!c3dCutoutPreview.highlightSpecks);
+});
+c3dCleanSpecksBtn?.addEventListener("click", () => cleanFaintSpecks());
+c3dZoomOutBtn?.addEventListener("click", () => {
+  if (c3dCutoutPreview) setCutoutZoom((c3dCutoutPreview.zoom || 1) / C3D_ZOOM_STEP);
+});
+c3dZoomInBtn?.addEventListener("click", () => {
+  if (c3dCutoutPreview) setCutoutZoom((c3dCutoutPreview.zoom || 1) * C3D_ZOOM_STEP);
+});
+c3dZoomFitBtn?.addEventListener("click", () => fitCutoutZoom());
+c3dPanBtn?.addEventListener("click", () => {
+  if (c3dCutoutPreview) setCutoutPanMode(!c3dCutoutPreview.panMode);
+});
+wireCutoutTouchupEditor();
+
+c3dReturnTouchupBtn?.addEventListener("click", () => returnToCutoutTouchup());
+viewer3dReturnTouchupBtn?.addEventListener("click", () => returnToCutoutTouchup());
+c3dCutoutContinueBtn?.addEventListener("click", () => continueCharacter3dFromCutouts(true));
+c3dCutoutOriginalsBtn?.addEventListener("click", () => continueCharacter3dFromCutouts(false));
+c3dCutoutCancelBtn?.addEventListener("click", () => {
+  if (!c3dCutoutPreview) return;
+  dismissCutoutPreview();
+  logEvent("info", "Character 3D cutout preview canceled; nothing was built.");
+  setStatus("Cutout preview canceled. Adjust the angle images or click Build 3D model to start again.");
+});
+
 c3dBuildBtn?.addEventListener("click", buildCharacter3d);
 c3dQualityInput?.addEventListener("change", () => {
   writeStored(C3D_QUALITY_KEY, c3dQualityInput.value === "detail" ? "detail" : "fast");
 });
 c3dRemoveBgInput?.addEventListener("change", () => {
   writeStored(C3D_REMOVE_BG_KEY, c3dRemoveBgInput.checked ? "1" : "0");
+  if (!c3dRemoveBgInput.checked && c3dCutoutPreview) {
+    dismissCutoutPreview();
+    setStatus("Cutout preview cleared because Auto-remove background (AI) was turned off.");
+  }
 });
 viewer3dWireBtn?.addEventListener("click", () => {
   if (!glbViewer) return;
@@ -1955,6 +2963,133 @@ viewer3dCloseBtn?.addEventListener("click", () => {
 for (const button of [copyLogBtn, downloadLogBtn, clearLogBtn]) {
   button?.addEventListener("click", (event) => event.stopPropagation());
 }
+
+// ---------------------------------------------------------------------------
+// Collapsible containers: remember each panel's open/closed state.
+// ---------------------------------------------------------------------------
+const COLLAPSE_STORAGE_PREFIX = "gooderer.collapsed.";
+
+function readCollapsedPreference(key) {
+  try {
+    const stored = localStorage.getItem(COLLAPSE_STORAGE_PREFIX + key);
+    if (stored === "1") return true;
+    if (stored === "0") return false;
+  } catch {
+    // Storage unavailable (private mode); fall back to the default.
+  }
+  return null;
+}
+
+function writeCollapsedPreference(key, collapsed) {
+  try {
+    localStorage.setItem(COLLAPSE_STORAGE_PREFIX + key, collapsed ? "1" : "0");
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function setupCollapsiblePanels() {
+  document.querySelectorAll("details[data-collapse-key]").forEach((panel) => {
+    const key = panel.dataset.collapseKey;
+    const defaultCollapsed = panel.dataset.collapseDefault === "closed";
+    const stored = readCollapsedPreference(key);
+    panel.open = !(stored === null ? defaultCollapsed : stored);
+    const summary = panel.querySelector(":scope > summary");
+    const syncAria = () => summary?.setAttribute("aria-expanded", panel.open ? "true" : "false");
+    syncAria();
+    panel.addEventListener("toggle", () => {
+      syncAria();
+      writeCollapsedPreference(key, !panel.open);
+    });
+    // Buttons inside a header (Save, Close, Copy log…) must not toggle the panel.
+    summary?.querySelectorAll("button, a, input, select").forEach((control) => {
+      control.addEventListener("click", (event) => event.stopPropagation());
+    });
+  });
+}
+
+setupCollapsiblePanels();
+
+// ---------------------------------------------------------------------------
+// Shutdown: stop the Gooderer local server and ComfyUI.
+// ---------------------------------------------------------------------------
+const shutdownBtn = document.querySelector("#shutdown-btn");
+const shutdownConfirm = document.querySelector("#shutdown-confirm");
+const shutdownConfirmBtn = document.querySelector("#shutdown-confirm-btn");
+const shutdownCancelBtn = document.querySelector("#shutdown-cancel-btn");
+const shutdownScreen = document.querySelector("#shutdown-screen");
+let shutdownConfirmTimer = null;
+
+function hideShutdownConfirm() {
+  if (shutdownConfirm) shutdownConfirm.hidden = true;
+  if (shutdownBtn) shutdownBtn.hidden = false;
+  if (shutdownConfirmTimer) clearTimeout(shutdownConfirmTimer);
+  shutdownConfirmTimer = null;
+}
+
+function showShutdownConfirm() {
+  if (!shutdownConfirm || !shutdownBtn) return;
+  shutdownConfirm.hidden = false;
+  shutdownBtn.hidden = true;
+  shutdownConfirmBtn?.focus();
+  shutdownConfirmTimer = setTimeout(hideShutdownConfirm, 8000);
+}
+
+function showShutdownScreen(note) {
+  if (!shutdownScreen) return;
+  if (note) {
+    const p = shutdownScreen.querySelector("p");
+    if (p) p.textContent = note;
+  }
+  shutdownScreen.hidden = false;
+  document.title = "Gooderer (shut down)";
+}
+
+async function shutdownGooderer() {
+  hideShutdownConfirm();
+  if (shutdownBtn) shutdownBtn.disabled = true;
+  setStatus("Shutting down Gooderer and ComfyUI…");
+  logEvent("info", "Shutdown requested: stopping the Gooderer server and ComfyUI.");
+  try {
+    const response = await fetch("./api/shutdown", {
+      method: "POST",
+      headers: { "X-Gooderer-Shutdown": "1" },
+      cache: "no-store",
+    });
+    if (response.status === 404 || response.status === 405) {
+      throw new Error("This Gooderer server does not support shutdown. Restart it with start-local.bat after updating, or close its window.");
+    }
+    if (!response.ok) {
+      const body = await response.text().catch(() => "");
+      throw new Error(`Shutdown failed (HTTP ${response.status}). ${body}`.trim());
+    }
+    const result = await response.json().catch(() => ({}));
+    logEvent("info", "Gooderer server accepted the shutdown request.", result);
+    showShutdownScreen();
+  } catch (error) {
+    // The server may close the connection while exiting; confirm it is really gone.
+    if (error instanceof TypeError) {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      try {
+        await fetch(`./index.html?shutdown-check=${Date.now()}`, { cache: "no-store" });
+      } catch {
+        showShutdownScreen();
+        return;
+      }
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    logEvent("error", `Shutdown failed: ${message}`);
+    setStatus(`Shutdown failed: ${message}`, true);
+    if (shutdownBtn) shutdownBtn.disabled = false;
+  }
+}
+
+shutdownBtn?.addEventListener("click", showShutdownConfirm);
+shutdownCancelBtn?.addEventListener("click", hideShutdownConfirm);
+shutdownConfirmBtn?.addEventListener("click", shutdownGooderer);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && shutdownConfirm && !shutdownConfirm.hidden) hideShutdownConfirm();
+});
 
 loadCharacter3dPreferences();
 syncCharacter3dViewSelects();

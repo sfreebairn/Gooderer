@@ -28,10 +28,23 @@ function Test-CudaAvailable {
 
 # Keep the Gooderer AI background-removal node in sync with this copy of Gooderer.
 $bgNodeSource = Join-Path $PSScriptRoot "comfy-nodes\gooderer_bg_remove.py"
-if (Test-Path -LiteralPath $bgNodeSource) {
-  $customNodesDirectory = Join-Path $ComfyDirectory "custom_nodes"
-  New-Item -ItemType Directory -Force -Path $customNodesDirectory | Out-Null
-  Copy-Item -LiteralPath $bgNodeSource -Destination (Join-Path $customNodesDirectory "gooderer_bg_remove.py") -Force
+$customNodesDirectory = Join-Path $ComfyDirectory "custom_nodes"
+if ((Test-Path -LiteralPath $bgNodeSource) -and (Test-Path -LiteralPath $customNodesDirectory)) {
+  $bgNodeTarget = Join-Path $customNodesDirectory "gooderer_bg_remove.py"
+  $bgNodeNeedsCopy = $true
+  if (Test-Path -LiteralPath $bgNodeTarget) {
+    try {
+      $bgNodeSourceHash = (Get-FileHash -LiteralPath $bgNodeSource -Algorithm SHA256).Hash
+      $bgNodeTargetHash = (Get-FileHash -LiteralPath $bgNodeTarget -Algorithm SHA256).Hash
+      $bgNodeNeedsCopy = ($bgNodeSourceHash -ne $bgNodeTargetHash)
+    } catch {
+      $bgNodeNeedsCopy = $true
+    }
+  }
+  if ($bgNodeNeedsCopy) {
+    Copy-Item -LiteralPath $bgNodeSource -Destination $bgNodeTarget -Force
+    Write-Host "Updated ComfyUI custom node: gooderer_bg_remove.py"
+  }
 }
 
 $useCpu = $true
@@ -46,7 +59,10 @@ if ($Cpu) {
 
 $mainArguments = if ($useCpu) { "main.py --cpu --enable-cors-header '*'" } else { "main.py --enable-cors-header '*'" }
 $comfyArguments = "-NoExit", "-Command", "Set-Location '$ComfyDirectory'; & '$comfyPython' $mainArguments"
-Start-Process -FilePath "powershell.exe" -ArgumentList $comfyArguments
+$comfyProcess = Start-Process -FilePath "powershell.exe" -ArgumentList $comfyArguments -PassThru
+# Record the launched process IDs so Shutdown / stop-local.bat can stop them cleanly.
+if ($comfyProcess) { $env:GOODERER_COMFY_PID = [string]$comfyProcess.Id }
+$env:GOODERER_LAUNCHER_PID = [string]$PID
 
 Write-Host "Starting Gooderer..."
 if ($NoBrowser) {

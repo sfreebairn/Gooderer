@@ -168,10 +168,10 @@ if ($Character3D) {
   Write-Host "Hunyuan3D-2mv Turbo checkpoint: $hy3dCheckpoint"
 
   Write-Host ""
-  Write-Host "Setting up AI background removal for Character 3D (IS-Net general-use ONNX, ~179 MB, runs on CPU)..."
-  $bgModel = Join-Path $modelsDirectory "rembg\isnet-general-use.onnx"
+  Write-Host "Setting up AI background removal for Character 3D (BiRefNet-general-lite ONNX, ~214 MB, runs on CPU)..."
+  $bgModel = Join-Path $modelsDirectory "rembg\BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx"
   Download-Model `
-    -Url "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx" `
+    -Url "https://github.com/danielgatis/rembg/releases/download/v0.0.0/BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx" `
     -Destination $bgModel
   Write-Host "Background-removal model: $bgModel"
 

@@ -16,12 +16,21 @@
         <h1>Gooderer</h1>
       </div>
       <div class="top-actions">
+        <div class="shutdown-control" id="shutdown-control">
+          <button type="button" id="shutdown-btn" class="btn ghost shutdown-btn" title="Stop the Gooderer local server and ComfyUI">Shutdown</button>
+          <span class="shutdown-confirm" id="shutdown-confirm" hidden>
+            <span class="shutdown-confirm-text">Shutdown Gooderer + ComfyUI?</span>
+            <button type="button" id="shutdown-confirm-btn" class="btn small danger">Yes, shut down</button>
+            <button type="button" id="shutdown-cancel-btn" class="btn small ghost">Cancel</button>
+          </span>
+        </div>
         <button type="button" id="add-btn" class="btn">Add images</button>
         <input id="file-input" type="file" accept="image/*" multiple hidden>
       </div>
     </header>
 
-    <section class="stage-wrap" id="drop-zone">
+    <details class="stage-wrap collapse-panel" id="drop-zone" data-collapse-key="preview" open>
+      <summary class="collapse-summary"><span class="collapse-title">Preview</span></summary>
       <div class="stage" id="stage">
         <img id="preview" alt="" hidden>
         <canvas id="preview-canvas" aria-label="Cleaned frame preview" hidden></canvas>
@@ -30,19 +39,19 @@
           <p class="stage-copy">PNG, JPEG, WebP, GIF, or BMP. They stay on this computer.</p>
         </div>
       </div>
-    </section>
+    </details>
 
-    <section class="strip-wrap" aria-label="Image order">
-      <div class="strip-head">
-        <h2>Order</h2>
+    <details class="strip-wrap collapse-panel" aria-label="Image order" data-collapse-key="order" open>
+      <summary class="collapse-summary strip-head">
+        <h2 class="collapse-title">Order</h2>
         <p id="summary">Add images to begin.</p>
-      </div>
+      </summary>
       <ol class="strip" id="strip"></ol>
-    </section>
+    </details>
 
-    <details class="character3d-panel" id="character3d-panel">
-      <summary class="character3d-summary">
-        <span class="character3d-summary-title">Character 3D (.glb)</span>
+    <details class="character3d-panel collapse-panel" id="character3d-panel" data-collapse-key="character3d" open>
+      <summary class="character3d-summary collapse-summary">
+        <span class="character3d-summary-title collapse-title">Character 3D (.glb)</span>
         <span class="character3d-summary-note">Sculpt a local 3D mesh from 1–4 angle images via ComfyUI Hunyuan3D-2mv Turbo</span>
       </summary>
       <div class="character3d-body">
@@ -125,35 +134,89 @@
               <option value="detail">Higher detail (24 steps)</option>
             </select>
           </label>
-          <label class="toggle-check" for="c3d-remove-bg" title="Use local AI (IS-Net on CPU) in ComfyUI to isolate the character on a clean white background, centered, before building the 3D model">
+          <label class="toggle-check" for="c3d-remove-bg" title="Use local AI (BiRefNet-general-lite on CPU) in ComfyUI to isolate the character on a clean white background, centered, before building the 3D model">
             <input id="c3d-remove-bg" type="checkbox" checked>
             <span>Auto-remove background (AI)</span>
           </label>
           <button type="button" id="c3d-build-btn" class="btn primary" disabled>Build 3D model (.glb)</button>
+          <button type="button" id="c3d-return-touchup-btn" class="btn" hidden title="Reopen the Step 1 cutouts with your earlier touch-up edits and undo history">Return to touch-up</button>
         </div>
+        <section class="c3d-cutout-step" id="c3d-cutout-step" aria-labelledby="c3d-cutout-title" hidden>
+          <div class="c3d-cutout-head">
+            <strong id="c3d-cutout-title">Step 1 of 2 · AI background-removal cutouts</strong>
+            <p class="c3d-cutout-note">Check each cutout below before Hunyuan3D runs. Click <strong>Touch up</strong> on any view to open the large touch-up editor, where you can zoom in, <strong>Erase</strong> leftover background, <strong>Add back</strong> clipped details, and <strong>Undo</strong> (Ctrl+Z) before continuing. <strong>Highlight specks</strong> shows faint light-gray leftovers in magenta (display only), and <strong>Clean faint specks</strong> turns them white. The 3D build will use these exact cutouts.</p>
+          </div>
+          <div class="c3d-touchup-editor" id="c3d-touchup-editor" hidden>
+            <div class="c3d-touchup-bar" id="c3d-touchup-bar">
+              <span class="c3d-touchup-target" id="c3d-touchup-target">Touch up</span>
+              <div class="c3d-touchup-tabs" id="c3d-touchup-tabs" role="tablist" aria-label="View to touch up"></div>
+              <div class="c3d-touchup-modes" role="group" aria-label="Touch-up brush mode">
+                <button type="button" id="c3d-brush-erase-btn" class="btn small is-active" data-brush-mode="erase" aria-pressed="true" title="Paint leftover background to white">Erase</button>
+                <button type="button" id="c3d-brush-keep-btn" class="btn small" data-brush-mode="keep" aria-pressed="false" title="Paint back pixels from the original photo">Add back</button>
+              </div>
+              <label class="c3d-brush-size-field" for="c3d-brush-size">
+                <span>Brush</span>
+                <input id="c3d-brush-size" type="range" min="1" max="64" step="1" value="28">
+                <span class="c3d-brush-size-value" id="c3d-brush-size-value">28 px</span>
+              </label>
+              <div class="c3d-touchup-zoom" role="group" aria-label="Zoom">
+                <button type="button" id="c3d-zoom-out-btn" class="btn small ghost" aria-label="Zoom out">−</button>
+                <span class="c3d-zoom-value" id="c3d-zoom-value" aria-live="polite">100%</span>
+                <button type="button" id="c3d-zoom-in-btn" class="btn small ghost" aria-label="Zoom in">+</button>
+                <button type="button" id="c3d-zoom-fit-btn" class="btn small ghost">Fit</button>
+                <button type="button" id="c3d-pan-btn" class="btn small ghost" aria-pressed="false" title="Drag to move around when zoomed (or hold Space and drag, or middle-mouse drag)">Pan</button>
+              </div>
+              <div class="c3d-touchup-specks" role="group" aria-label="Faint specks">
+                <button type="button" id="c3d-highlight-specks-btn" class="btn small ghost" aria-pressed="false" title="View only: show pure-white background as dark slate and faint near-white leftovers (light-gray grid lines, halos) in bright magenta. The cutout sent to Hunyuan3D is never changed.">Highlight specks</button>
+                <button type="button" id="c3d-clean-specks-btn" class="btn small ghost" title="Turn faint near-white leftovers connected to the white background, and any extremely faint pixels, to pure white. Undo (Ctrl+Z) reverts it.">Clean faint specks</button>
+                <span class="c3d-specks-status" id="c3d-specks-status" role="status" aria-live="polite"></span>
+              </div>
+              <button type="button" id="c3d-brush-undo-btn" class="btn small ghost" disabled title="Undo last touch-up (Ctrl+Z)">Undo</button>
+              <button type="button" id="c3d-brush-reset-btn" class="btn small ghost">Reset view</button>
+              <button type="button" id="c3d-brush-done-btn" class="btn small ghost">Done</button>
+            </div>
+            <p class="c3d-touchup-hint" id="c3d-touchup-hint"><strong>Erase</strong> paints white. <strong>Add back</strong> restores the original photo under the brush. Scroll the mouse wheel (or Ctrl+wheel) to zoom, hold <strong>Space</strong> and drag (or middle-mouse drag) to move around, and press <strong>Ctrl+Z</strong> to undo.</p>
+            <p class="c3d-touchup-fallback" id="c3d-touchup-fallback" hidden>Add back can currently undo anything you erased, but not areas the AI cutout clipped. Restart <code>start-local.bat</code> to load the updated background-removal node, which enables restoring AI-clipped areas too.</p>
+            <div class="c3d-touchup-viewport" id="c3d-touchup-viewport">
+              <div class="c3d-touchup-stage" id="c3d-touchup-stage">
+                <canvas id="c3d-touchup-canvas" class="c3d-touchup-canvas" width="512" height="512" aria-label="Touch-up editor"></canvas>
+                <div class="c3d-brush-cursor" id="c3d-brush-cursor" hidden aria-hidden="true"></div>
+              </div>
+            </div>
+          </div>
+          <div class="c3d-cutout-grid" id="c3d-cutout-grid"></div>
+          <div class="c3d-cutout-actions">
+            <button type="button" id="c3d-cutout-continue-btn" class="btn primary">Continue to 3D build</button>
+            <button type="button" id="c3d-cutout-originals-btn" class="btn">Build with originals (skip cutout)</button>
+            <button type="button" id="c3d-cutout-cancel-btn" class="btn ghost">Cancel</button>
+          </div>
+        </section>
       </div>
     </details>
 
-    <section class="viewer3d-panel" id="viewer3d-panel" aria-label="3D character model" hidden>
-      <div class="rendered-head">
+    <details class="viewer3d-panel collapse-panel" id="viewer3d-panel" aria-label="3D character model" data-collapse-key="viewer3d" open hidden>
+      <summary class="rendered-head collapse-summary">
         <div class="rendered-title">
-          <h2>3D character model</h2>
+          <h2 class="collapse-title">3D character model</h2>
           <p class="rendered-meta" id="viewer3d-meta"></p>
         </div>
         <div class="rendered-actions">
           <button type="button" id="viewer3d-wire-btn" class="btn small">Wireframe</button>
           <button type="button" id="viewer3d-spin-btn" class="btn small">Spin</button>
           <button type="button" id="viewer3d-reset-btn" class="btn small">Reset view</button>
+          <button type="button" id="viewer3d-return-touchup-btn" class="btn small" hidden title="Reopen the Step 1 cutouts with your earlier touch-up edits and undo history">Return to touch-up</button>
           <button type="button" id="viewer3d-save-btn" class="btn small primary">Save .glb</button>
           <button type="button" id="viewer3d-close-btn" class="btn small ghost">Close</button>
         </div>
-      </div>
+      </summary>
       <div class="viewer3d-canvas-wrap">
         <canvas id="viewer3d-canvas" aria-label="Interactive 3D character preview"></canvas>
         <span class="viewer3d-hint">Drag to rotate · Scroll to zoom</span>
       </div>
-    </section>
+    </details>
 
+    <details class="controls-panel collapse-panel" id="controls-panel" data-collapse-key="video" open>
+      <summary class="collapse-summary"><span class="collapse-title">Video settings</span></summary>
     <section class="controls" aria-label="Video settings">
       <label class="field">
         <span>Seconds each</span>
@@ -259,6 +322,7 @@
         <button type="button" id="export-btn" class="btn primary" disabled>Export video</button>
       </div>
     </section>
+    </details>
 
     <div class="status-row">
       <p id="status" role="status"></p>
@@ -268,24 +332,24 @@
       <div id="bar-fill"></div>
     </div>
 
-    <section class="rendered-panel" id="rendered-panel" aria-label="Rendered video" hidden>
-      <div class="rendered-head">
+    <details class="rendered-panel collapse-panel" id="rendered-panel" aria-label="Rendered video" data-collapse-key="rendered" open hidden>
+      <summary class="rendered-head collapse-summary">
         <div class="rendered-title">
-          <h2>Rendered video</h2>
+          <h2 class="collapse-title">Rendered video</h2>
           <p class="rendered-meta" id="rendered-meta"></p>
         </div>
         <div class="rendered-actions">
           <button type="button" id="rendered-save-btn" class="btn small">Save copy</button>
           <button type="button" id="rendered-close-btn" class="btn small ghost">Close</button>
         </div>
-      </div>
+      </summary>
       <div class="rendered-video-wrap">
         <video id="rendered-video" controls playsinline loop preload="metadata"></video>
       </div>
-    </section>
+    </details>
 
-    <details class="log-panel" id="log-panel" aria-label="Activity and error log">
-      <summary class="log-head">
+    <details class="log-panel collapse-panel" id="log-panel" aria-label="Activity and error log" data-collapse-key="log" data-collapse-default="closed">
+      <summary class="log-head collapse-summary">
         <div class="log-title">
           <h2>Activity &amp; error log</h2>
           <span class="log-badge" id="log-badge" hidden></span>
@@ -299,6 +363,12 @@
       <p class="log-hint">If something fails, copy this log and share it.</p>
       <pre class="log-output" id="log-output" tabindex="0" aria-live="polite"></pre>
     </details>
+  </div>
+  <div class="shutdown-screen" id="shutdown-screen" role="status" hidden>
+    <div class="shutdown-card">
+      <h2>Gooderer and ComfyUI have shut down.</h2>
+      <p>You can close this tab. To start again, run <code>start-local.bat</code>.</p>
+    </div>
   </div>
   <script type="module" src="./app.js"></script>
 </body>

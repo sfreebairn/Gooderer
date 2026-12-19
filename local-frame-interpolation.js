@@ -1,3 +1,5 @@
+import { ComfyNodeProgress, formatClock, formatProgressStatus, pickRunningProgressNode } from "./comfy-progress.js";
+
 export class LocalInterpolationProvider {
   constructor({ address, engine, onLog }) {
     this.address = String(address || "http://127.0.0.1:8188").replace(/\/$/, "");
@@ -202,9 +204,12 @@ export class LocalInterpolationProvider {
       const what = nodeName || `${this.engine} workflow`;
       return {
         key: `running:${live.nodeId ?? ""}`,
-        message: nodeName
-          ? `ComfyUI running ${what} (${step ? step.slice(2, -1) + ", " : ""}`
-          : `ComfyUI is running the ${what} (`,
+        liveDetail: live.live ? true : false,
+        message: live.live
+          ? `ComfyUI: ${formatProgressStatusSafe(live.live)}`
+          : (nodeName
+            ? `ComfyUI running ${what} (${step ? step.slice(2, -1) + ", " : ""}`
+            : `ComfyUI is running the ${what} (`),
         progress,
         details,
         queueCheckFailed,
@@ -320,7 +325,9 @@ export class LocalInterpolationProvider {
         lastQueueCheckFailed = state.queueCheckFailed;
         const elapsed = Math.round((Date.now() - started) / 1000);
         const separator = state.message.endsWith("(") || state.message.endsWith(", ") ? "" : ", ";
-        const message = `${state.message}${separator}${elapsed} s elapsed)`;
+        const message = state.liveDetail
+          ? state.message
+          : `${state.message}${separator}${formatClock(elapsed * 1000)} elapsed)`;
         onStatus(message);
         if (onProgress && state.progress != null) onProgress(state.progress);
         // Log when the state changes, and otherwise at most every 15 seconds.
@@ -444,7 +451,9 @@ export class LocalInterpolationProvider {
         lastQueueCheckFailed = state.queueCheckFailed;
         const elapsed = Math.round((Date.now() - started) / 1000);
         const separator = state.message.endsWith("(") || state.message.endsWith(", ") ? "" : ", ";
-        const message = `${statusPrefix}${state.message}${separator}${elapsed} s elapsed)`;
+        const message = state.liveDetail
+          ? `${statusPrefix}${state.message}`
+          : `${statusPrefix}${state.message}${separator}${formatClock(elapsed * 1000)} elapsed)`;
         onStatus(message);
         if (onProgress && state.progress != null) onProgress(state.progress);
         if (state.key !== lastLogged || Date.now() - lastLogAt >= 15000) {
@@ -855,6 +864,10 @@ export function formatExecutionError(data) {
   return lines.join("\n");
 }
 
+function formatProgressStatusSafe(snapshot) {
+  return formatProgressStatus(snapshot);
+}
+
 // Tracks live ComfyUI WebSocket events for one prompt. Polling /history and
 // /queue remains the source of truth; this only adds node names and step counts.
 class ComfyProgressMonitor {
@@ -874,6 +887,7 @@ class ComfyProgressMonitor {
     this.started = false;
     this.executionError = null;
     this.lastNodeLogged = null;
+    this.tracker = new ComfyNodeProgress(this.workflow);
   }
 
   open(timeoutMs = 3000) {
@@ -959,9 +973,26 @@ class ComfyProgressMonitor {
     }
     if (message.type === "progress") {
       this.started = true;
-      if (data.node != null && String(data.node) !== this.nodeId) this.setNode(String(data.node));
+      const progressNode = data.node != null ? String(data.node) : this.nodeId;
+      if (progressNode != null && progressNode !== this.nodeId) this.setNode(progressNode);
       this.value = Number(data.value) || 0;
       this.max = Number(data.max) || 0;
+      this.tracker.setProgress(this.value, this.max, this.nodeId);
+      return;
+    }
+    if (message.type === "progress_state") {
+      if (eventPrompt && eventPrompt !== this.promptId) return;
+      const running = pickRunningProgressNode(data.nodes);
+      if (!running) return;
+      this.started = true;
+      const id = running.node_id ?? running.real_node_id ?? running.display_node_id;
+      if (id == null) return;
+      if (String(id) !== this.nodeId) this.setNode(String(id));
+      if (Number(running.max) > 0) {
+        this.value = Number(running.value) || 0;
+        this.max = Number(running.max) || 0;
+        this.tracker.setProgress(this.value, this.max, this.nodeId);
+      }
       return;
     }
     if (message.type === "execution_error") {
@@ -980,6 +1011,8 @@ class ComfyProgressMonitor {
     this.nodeName = this.workflow[nodeId]?.class_type || `node ${nodeId}`;
     this.value = 0;
     this.max = 0;
+    // New node: reset the per-node timer and rolling step rate.
+    this.tracker.setNode(nodeId);
     if (this.lastNodeLogged !== nodeId) {
       this.lastNodeLogged = nodeId;
       this.log("info", `ComfyUI running ${this.nodeName}…`, { node: nodeId });
@@ -993,6 +1026,7 @@ class ComfyProgressMonitor {
       value: this.value,
       max: this.max,
       started: this.started,
+      live: this.nodeId != null ? this.tracker.snapshot() : null,
     };
   }
 
