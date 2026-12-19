@@ -187,15 +187,22 @@ if ($Character3D) {
 
   $comfyPython = Join-Path $ComfyDirectory "venv\Scripts\python.exe"
   if (Test-Path -LiteralPath $comfyPython) {
-    & $comfyPython -c "import onnxruntime" 2>$null
-    if ($LASTEXITCODE -ne 0) {
-      Write-Host "Installing onnxruntime (CPU, prebuilt wheel) into the ComfyUI environment..."
-      & $comfyPython -m pip install onnxruntime
-      if ($LASTEXITCODE -ne 0) {
-        throw "Could not install onnxruntime into $comfyPython."
+    $prevErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+      & $comfyPython -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('onnxruntime') else 1)"
+      $hasOnnx = ($LASTEXITCODE -eq 0)
+      if (-not $hasOnnx) {
+        Write-Host "Installing onnxruntime (CPU, prebuilt wheel) into the ComfyUI environment..."
+        & $comfyPython -m pip install onnxruntime
+        if ($LASTEXITCODE -ne 0) {
+          throw "Could not install onnxruntime into $comfyPython."
+        }
+      } else {
+        Write-Host "onnxruntime is already installed."
       }
-    } else {
-      Write-Host "onnxruntime is already installed."
+    } finally {
+      $ErrorActionPreference = $prevErrorAction
     }
   } else {
     Write-Warning "ComfyUI Python environment not found at $comfyPython. Run install.bat, then rerun this command."
