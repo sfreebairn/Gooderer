@@ -134,7 +134,7 @@
               <option value="detail">Higher detail (24 steps)</option>
             </select>
           </label>
-          <label class="toggle-check" for="c3d-remove-bg" title="Use local AI (IS-Net on CPU) in ComfyUI to isolate the character on a clean white background, centered, before building the 3D model">
+          <label class="toggle-check" for="c3d-remove-bg" title="Use local AI (BiRefNet-general-lite on CPU) in ComfyUI to isolate the character on a clean white background, centered, before building the 3D model">
             <input id="c3d-remove-bg" type="checkbox" checked>
             <span>Auto-remove background (AI)</span>
           </label>
@@ -143,7 +143,21 @@
         <section class="c3d-cutout-step" id="c3d-cutout-step" aria-labelledby="c3d-cutout-title" hidden>
           <div class="c3d-cutout-head">
             <strong id="c3d-cutout-title">Step 1 of 2 · AI background-removal cutouts</strong>
-            <p class="c3d-cutout-note">Check each cutout below before Hunyuan3D runs. The dark checkered frame shows the white cutout edges, so missing limbs, heads, or over-cropping are easy to spot. The 3D build will use exactly these cutouts.</p>
+            <p class="c3d-cutout-note">Check each cutout below before Hunyuan3D runs. Click <strong>Touch up</strong> on any view (or paint directly on its preview) to erase leftover background or restore clipped details before continuing. The 3D build will use these exact cutouts.</p>
+          </div>
+          <div class="c3d-touchup-bar" id="c3d-touchup-bar" hidden>
+            <span class="c3d-touchup-target" id="c3d-touchup-target">Touch up</span>
+            <div class="c3d-touchup-modes" role="group" aria-label="Touch-up brush mode">
+              <button type="button" id="c3d-brush-erase-btn" class="btn small is-active" data-brush-mode="erase" aria-pressed="true">Erase (background → white)</button>
+              <button type="button" id="c3d-brush-keep-btn" class="btn small" data-brush-mode="keep" aria-pressed="false">Keep (restore original)</button>
+            </div>
+            <label class="c3d-brush-size-field" for="c3d-brush-size">
+              <span>Brush</span>
+              <input id="c3d-brush-size" type="range" min="8" max="64" step="2" value="28">
+              <span class="c3d-brush-size-value" id="c3d-brush-size-value">28 px</span>
+            </label>
+            <button type="button" id="c3d-brush-reset-btn" class="btn small ghost">Reset view</button>
+            <button type="button" id="c3d-brush-done-btn" class="btn small ghost">Done</button>
           </div>
           <div class="c3d-cutout-grid" id="c3d-cutout-grid"></div>
           <div class="c3d-cutout-actions">

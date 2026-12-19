@@ -15,7 +15,7 @@ export const HUNYUAN3D_CHECKPOINT_ALIASES = [
 export const CHARACTER_3D_VIEWS = ["front", "left", "back", "right"];
 
 export const BG_REMOVE_NODE = "GoodererRemoveBackground";
-export const BG_REMOVE_MODEL = "isnet-general-use.onnx";
+export const BG_REMOVE_MODEL = "BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx";
 
 export const HUNYUAN3D_REQUIRED_NODES = [
   "ImageOnlyCheckpointLoader",
@@ -36,7 +36,7 @@ export const CHARACTER_3D_PRESETS = {
     id: "fast",
     label: "Fast (1080 Ti safe)",
     steps: 16,
-    cfg: 4.5,
+    cfg: 1.0,
     guidance: 3.5,
     octreeResolution: 256,
     numChunks: 8000,
@@ -46,7 +46,7 @@ export const CHARACTER_3D_PRESETS = {
     id: "detail",
     label: "Higher detail",
     steps: 24,
-    cfg: 5.0,
+    cfg: 1.0,
     guidance: 3.5,
     octreeResolution: 320,
     numChunks: 8000,
@@ -214,8 +214,8 @@ export function createHunyuan3dMvWorkflow({
         class_type: BG_REMOVE_NODE,
         inputs: {
           image: [loadId, 0],
-          subject_fill: 0.8,
-          output_size: 512,
+          subject_fill: BG_REMOVE_SUBJECT_FILL,
+          output_size: BG_REMOVE_OUTPUT_SIZE,
         },
       };
       imageRef = [bgId, 0];
@@ -843,7 +843,7 @@ export class LocalCharacter3dProvider {
 // Step 1: AI background-removal (cutout) preview, before Hunyuan3D runs.
 // ---------------------------------------------------------------------------
 
-export const BG_REMOVE_SUBJECT_FILL = 0.8;
+export const BG_REMOVE_SUBJECT_FILL = 0.78;
 export const BG_REMOVE_OUTPUT_SIZE = 512;
 
 /**
@@ -853,12 +853,13 @@ export const BG_REMOVE_OUTPUT_SIZE = 512;
  * Returns { workflow, previewNodeByView } where previewNodeByView maps each view
  * name (front/left/back/right) to its PreviewImage node id.
  */
-export function createBackgroundRemovalPreviewWorkflow({ views } = {}) {
+export function createBackgroundRemovalPreviewWorkflow({ views, includeAlignedOriginal = true } = {}) {
   if (!views || typeof views !== "object" || !CHARACTER_3D_VIEWS.some((v) => Boolean(views[v]))) {
     throw new Error("Cutout preview requires at least one view image (front, left, back, or right).");
   }
   const workflow = {};
   const previewNodeByView = {};
+  const alignedPreviewNodeByView = {};
   let nextId = 1;
   for (const viewName of CHARACTER_3D_VIEWS) {
     const uploadedName = views[viewName];
@@ -884,8 +885,17 @@ export function createBackgroundRemovalPreviewWorkflow({ views } = {}) {
       inputs: { images: [bgId, 0] },
     };
     previewNodeByView[viewName] = previewId;
+    if (includeAlignedOriginal) {
+      const alignedPreviewId = String(nextId);
+      nextId += 1;
+      workflow[alignedPreviewId] = {
+        class_type: "PreviewImage",
+        inputs: { images: [bgId, 1] },
+      };
+      alignedPreviewNodeByView[viewName] = alignedPreviewId;
+    }
   }
-  return { workflow, previewNodeByView };
+  return { workflow, previewNodeByView, alignedPreviewNodeByView };
 }
 
 function parsePreviewImageItem(item) {
@@ -963,7 +973,12 @@ export async function runBackgroundRemovalPreview({ address, views, onStatus, on
     );
   }
 
-  const { workflow, previewNodeByView } = createBackgroundRemovalPreviewWorkflow({ views: uploadedViews });
+  const bgNodeOutputs = objectInfo[BG_REMOVE_NODE]?.output;
+  const hasAlignedOriginalOutput = Array.isArray(bgNodeOutputs) && bgNodeOutputs.length >= 2;
+  const { workflow, previewNodeByView, alignedPreviewNodeByView } = createBackgroundRemovalPreviewWorkflow({
+    views: uploadedViews,
+    includeAlignedOriginal: hasAlignedOriginalOutput,
+  });
   const clientId = `gooderer-cutout-${stamp}-${Math.random().toString(36).slice(2, 8)}`;
   onStatus?.("Step 1: running AI background removal (CPU)…");
   onProgress?.(0.3);
@@ -988,19 +1003,19 @@ export async function runBackgroundRemovalPreview({ address, views, onStatus, on
       canceledMessage: "Cutout preview canceled.",
       missingMessage: "ComfyUI finished the cutout preview, but no preview images were returned.",
       extract: (entry) => {
-        const found = extractPreviewOutputsFromHistory(entry, previewNodeByView);
-        return activeViews.every((v) => Boolean(found[v])) ? found : null;
+        const cutoutsFound = extractPreviewOutputsFromHistory(entry, previewNodeByView);
+        if (!activeViews.every((v) => Boolean(cutoutsFound[v]))) return null;
+        const alignedFound = hasAlignedOriginalOutput
+          ? extractPreviewOutputsFromHistory(entry, alignedPreviewNodeByView)
+          : {};
+        if (hasAlignedOriginalOutput && !activeViews.every((v) => Boolean(alignedFound[v]))) return null;
+        return { cutoutsFound, alignedFound };
       },
     },
   );
   if (provider.aborted) throw new Error("Cutout preview canceled.");
 
-  const cutouts = {};
-  for (let i = 0; i < activeViews.length; i += 1) {
-    const viewName = activeViews[i];
-    const info = previewOutputs[viewName];
-    onStatus?.(`Step 1: downloading ${viewName} cutout (${i + 1}/${activeViews.length})…`);
-    onProgress?.(0.8 + ((i + 1) / activeViews.length) * 0.18);
+  const fetchPreviewBlob = async (info, label) => {
     const params = new URLSearchParams({
       filename: info.filename,
       subfolder: info.subfolder || "",
@@ -1012,7 +1027,7 @@ export async function runBackgroundRemovalPreview({ address, views, onStatus, on
     try {
       const resp = await fetch(`${provider.address}/view?${params.toString()}`, { signal: controller.signal });
       if (!resp.ok) {
-        throw new Error(`Failed to download the ${viewName} cutout from ComfyUI (HTTP ${resp.status}).`);
+        throw new Error(`Failed to download the ${label} from ComfyUI (HTTP ${resp.status}).`);
       }
       blob = await resp.blob();
     } catch (error) {
@@ -1022,10 +1037,25 @@ export async function runBackgroundRemovalPreview({ address, views, onStatus, on
       if (provider.activeController === controller) provider.activeController = null;
     }
     if (!blob || !blob.size) {
-      throw new Error(`ComfyUI returned an empty ${viewName} cutout image.`);
+      throw new Error(`ComfyUI returned an empty ${label}.`);
     }
+    return blob;
+  };
+
+  const cutouts = {};
+  for (let i = 0; i < activeViews.length; i += 1) {
+    const viewName = activeViews[i];
+    const info = previewOutputs.cutoutsFound[viewName];
+    const alignedInfo = previewOutputs.alignedFound[viewName] || null;
+    onStatus?.(`Step 1: downloading ${viewName} cutout (${i + 1}/${activeViews.length})…`);
+    onProgress?.(0.8 + ((i + 1) / activeViews.length) * 0.18);
+    const blob = await fetchPreviewBlob(info, `${viewName} cutout`);
+    const alignedOriginalBlob = alignedInfo
+      ? await fetchPreviewBlob(alignedInfo, `${viewName} aligned original`)
+      : null;
     cutouts[viewName] = {
       blob,
+      alignedOriginalBlob,
       filename: info.filename,
       mimeType: blob.type || "image/png",
     };
