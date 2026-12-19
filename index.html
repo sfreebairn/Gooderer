@@ -139,6 +139,7 @@
             <span>Auto-remove background (AI)</span>
           </label>
           <button type="button" id="c3d-build-btn" class="btn primary" disabled>Build 3D model (.glb)</button>
+          <button type="button" id="c3d-return-touchup-btn" class="btn" hidden title="Reopen the Step 1 cutouts with your earlier touch-up edits and undo history">Return to touch-up</button>
         </div>
         <section class="c3d-cutout-step" id="c3d-cutout-step" aria-labelledby="c3d-cutout-title" hidden>
           <div class="c3d-cutout-head">
@@ -155,7 +156,7 @@
               </div>
               <label class="c3d-brush-size-field" for="c3d-brush-size">
                 <span>Brush</span>
-                <input id="c3d-brush-size" type="range" min="8" max="64" step="2" value="28">
+                <input id="c3d-brush-size" type="range" min="1" max="64" step="1" value="28">
                 <span class="c3d-brush-size-value" id="c3d-brush-size-value">28 px</span>
               </label>
               <div class="c3d-touchup-zoom" role="group" aria-label="Zoom">
@@ -198,6 +199,7 @@
           <button type="button" id="viewer3d-wire-btn" class="btn small">Wireframe</button>
           <button type="button" id="viewer3d-spin-btn" class="btn small">Spin</button>
           <button type="button" id="viewer3d-reset-btn" class="btn small">Reset view</button>
+          <button type="button" id="viewer3d-return-touchup-btn" class="btn small" hidden title="Reopen the Step 1 cutouts with your earlier touch-up edits and undo history">Return to touch-up</button>
           <button type="button" id="viewer3d-save-btn" class="btn small primary">Save .glb</button>
           <button type="button" id="viewer3d-close-btn" class="btn small ghost">Close</button>
         </div>

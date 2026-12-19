@@ -1141,3 +1141,14 @@ details[open] > summary .collapse-title::before { transform: rotate(90deg); }
 @media (max-width: 760px) {
   .c3d-touchup-viewport { height: min(420px, 90vw); }
 }
+
+/* Fine (1-2 px) touch-up brushes: thinner cursor outline so the ring stays visible. */
+.c3d-brush-cursor.is-fine {
+  border-width: 1px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9);
+}
+.c3d-brush-cursor.is-fine[data-mode="keep"] {
+  box-shadow: 0 0 0 1px rgba(120, 230, 150, 0.95);
+}
+#c3d-return-touchup-btn[hidden],
+#viewer3d-return-touchup-btn[hidden] { display: none; }
