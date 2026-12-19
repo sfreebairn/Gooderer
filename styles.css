@@ -858,6 +858,9 @@ details[open] > summary .collapse-title::before { transform: rotate(90deg); }
 .c3d-cutout-step {
   margin-top: 14px;
   padding: 14px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
   background: rgba(227, 155, 43, 0.05);
   border: 1px solid #5a4f3f;
   border-radius: 14px;
@@ -1026,6 +1029,9 @@ details[open] > summary .collapse-title::before { transform: rotate(90deg); }
 .c3d-touchup-editor {
   margin-top: 12px;
   padding: 12px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
   background: rgba(24, 22, 19, 0.72);
   border: 1px solid #4a4033;
   border-radius: 10px;
@@ -1083,10 +1089,13 @@ details[open] > summary .collapse-title::before { transform: rotate(90deg); }
 .c3d-touchup-viewport {
   position: relative;
   width: min(512px, 100%);
+  max-width: 100%;
+  min-width: 0;
   height: 512px;
   max-height: 78vh;
   margin: 10px auto 0;
   overflow: auto;
+  contain: inline-size;
   border: 1px solid #2b2721;
   border-radius: 10px;
   background-color: #1a1815;

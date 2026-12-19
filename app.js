@@ -2608,6 +2608,13 @@ function wireCutoutTouchupEditor() {
     moveBrushCursor(event);
   }, { passive: false });
 
+  if (c3dTouchupEditor) {
+    c3dTouchupEditor.addEventListener("wheel", (event) => {
+      if (!touchupEditorOpen() || !event.ctrlKey) return;
+      event.preventDefault();
+    }, { passive: false });
+  }
+
   window.addEventListener("keydown", (event) => {
     if (!touchupEditorOpen()) return;
     const target = event.target;
