@@ -220,77 +220,80 @@ export function prepareViewImage(source, minAlpha = 16) {
     if (a < 245) transparentCount += 1;
   }
 
-  // If the image is fully opaque (e.g. Step 1 white-background cutout or JPEG),
-  // check if border pixels are uniform near-white and flood-fill background away.
+  // If the image is fully opaque (e.g. Step 1 white-background cutout, or an
+  // original photo/JPEG on a flat background), estimate the background color
+  // from the border pixels and flood-fill matching pixels connected to the
+  // border away. Previously only near-white (>= 236) backgrounds were removed,
+  // so gray, off-white, black, or colored flat backgrounds were projected onto
+  // the mesh as gray/white/black blotches and inflated the foreground bbox.
   if (transparentCount < pixelCount * 0.005) {
-    let borderTotal = 0;
-    let nearWhiteBorder = 0;
-    const checkBorder = (x, y) => {
-      const o = (y * width + x) * 4;
-      borderTotal += 1;
-      if (data[o] >= 238 && data[o + 1] >= 238 && data[o + 2] >= 238) {
-        nearWhiteBorder += 1;
-      }
-    };
+    const borderIdx = [];
     for (let x = 0; x < width; x += 1) {
-      checkBorder(x, 0);
-      checkBorder(x, height - 1);
+      borderIdx.push(x);
+      if (height > 1) borderIdx.push((height - 1) * width + x);
     }
     for (let y = 1; y < height - 1; y += 1) {
-      checkBorder(0, y);
-      checkBorder(width - 1, y);
+      borderIdx.push(y * width);
+      if (width > 1) borderIdx.push(y * width + width - 1);
     }
 
-    if (borderTotal > 0 && nearWhiteBorder / borderTotal >= 0.6) {
+    // Background color = per-channel median of the border pixels.
+    const bg = [0, 1, 2].map((c) => {
+      const vals = borderIdx.map((idx) => data[idx * 4 + c]).sort((a, b) => a - b);
+      return vals.length ? vals[Math.floor(vals.length / 2)] : 255;
+    });
+    const tolerance = 22;
+    const isBg = (idx) => {
+      const o = idx * 4;
+      return Math.abs(data[o] - bg[0]) <= tolerance &&
+        Math.abs(data[o + 1] - bg[1]) <= tolerance &&
+        Math.abs(data[o + 2] - bg[2]) <= tolerance;
+    };
+    let matchingBorder = 0;
+    for (const idx of borderIdx) if (isBg(idx)) matchingBorder += 1;
+
+    // Only treat it as a flat background when most border pixels agree.
+    if (borderIdx.length > 0 && matchingBorder / borderIdx.length >= 0.6) {
       const visited = new Uint8Array(pixelCount);
       const queue = new Int32Array(pixelCount);
       let qHead = 0;
       let qTail = 0;
-
-      const isBg = (idx) => {
-        const o = idx * 4;
-        return data[o] >= 236 && data[o + 1] >= 236 && data[o + 2] >= 236;
-      };
-      const trySeed = (x, y) => {
-        const idx = y * width + x;
+      for (const idx of borderIdx) {
         if (!visited[idx] && isBg(idx)) {
           visited[idx] = 1;
           alphaMask[idx] = 0;
           queue[qTail++] = idx;
         }
-      };
-
-      for (let x = 0; x < width; x += 1) {
-        trySeed(x, 0);
-        trySeed(x, height - 1);
       }
-      for (let y = 1; y < height - 1; y += 1) {
-        trySeed(0, y);
-        trySeed(width - 1, y);
-      }
-
       while (qHead < qTail) {
         const idx = queue[qHead++];
         const x = idx % width;
         const y = (idx - x) / width;
-        if (x > 0) {
-          const n = idx - 1;
-          if (!visited[n] && isBg(n)) { visited[n] = 1; alphaMask[n] = 0; queue[qTail++] = n; }
-        }
-        if (x + 1 < width) {
-          const n = idx + 1;
-          if (!visited[n] && isBg(n)) { visited[n] = 1; alphaMask[n] = 0; queue[qTail++] = n; }
-        }
-        if (y > 0) {
-          const n = idx - width;
-          if (!visited[n] && isBg(n)) { visited[n] = 1; alphaMask[n] = 0; queue[qTail++] = n; }
-        }
-        if (y + 1 < height) {
-          const n = idx + width;
-          if (!visited[n] && isBg(n)) { visited[n] = 1; alphaMask[n] = 0; queue[qTail++] = n; }
+        const neighbors = [];
+        if (x > 0) neighbors.push(idx - 1);
+        if (x + 1 < width) neighbors.push(idx + 1);
+        if (y > 0) neighbors.push(idx - width);
+        if (y + 1 < height) neighbors.push(idx + width);
+        for (const n of neighbors) {
+          if (!visited[n] && isBg(n)) {
+            visited[n] = 1;
+            alphaMask[n] = 0;
+            queue[qTail++] = n;
+          }
         }
       }
     }
+  }
+
+  // A flat image whose subject fills the whole frame (e.g. a solid-color test
+  // image) has border pixels equal to the subject. If the flood fill removed
+  // nearly everything, there was no real background: keep every pixel.
+  let foregroundCount = 0;
+  for (let i = 0; i < pixelCount; i += 1) {
+    if (alphaMask[i] >= minAlpha) foregroundCount += 1;
+  }
+  if (foregroundCount < pixelCount * 0.01) {
+    for (let i = 0; i < pixelCount; i += 1) alphaMask[i] = data[i * 4 + 3];
   }
 
   let bx0 = width, by0 = height, bx1 = -1, by1 = -1;

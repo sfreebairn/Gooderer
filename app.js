@@ -1533,8 +1533,6 @@ loadCleanupPreferences();
 
 const AI_MOTION_PROMPT_KEY = "gooderer.aiMotionPrompt";
 const AI_MOTION_STEPS_KEY = "gooderer.aiMotionSteps";
-const AI_MOTION_PACING_KEY = "gooderer.aiMotionPacing";
-const DEFAULT_3D_ORBIT_LTX_PROMPT = "smooth steady camera orbit around the character, continuous fluid motion, consistent studio lighting";
 
 function loadAiMotionPreferences() {
   const storedPrompt = readStored(AI_MOTION_PROMPT_KEY);
@@ -1545,10 +1543,9 @@ function loadAiMotionPreferences() {
   if (aiMotionStepsInput && (storedSteps === "8" || storedSteps === "16")) {
     aiMotionStepsInput.value = storedSteps;
   }
-  const storedPacing = readStored(AI_MOTION_PACING_KEY);
-  if (aiMotionPacingInput && (storedPacing === "continuous" || storedPacing === "pairs")) {
-    aiMotionPacingInput.value = storedPacing;
-  }
+  // Continuous is always the default when the page loads / LTX is selected.
+  // Pair-by-pair stays available in the selector for the current session only.
+  if (aiMotionPacingInput) aiMotionPacingInput.value = "continuous";
 }
 
 function updateAiMotionVisibility() {
@@ -1567,15 +1564,17 @@ function aiMotionSettings() {
   };
 }
 
-interpolationInput.addEventListener("change", updateAiMotionVisibility);
+interpolationInput.addEventListener("change", () => {
+  updateAiMotionVisibility();
+  if (interpolationInput.value === "ltxv" && aiMotionPacingInput) {
+    aiMotionPacingInput.value = "continuous";
+  }
+});
 aiMotionPromptInput?.addEventListener("input", () => {
   writeStored(AI_MOTION_PROMPT_KEY, aiMotionPromptInput.value);
 });
 aiMotionStepsInput?.addEventListener("change", () => {
   writeStored(AI_MOTION_STEPS_KEY, aiMotionStepsInput.value === "16" ? "16" : "8");
-});
-aiMotionPacingInput?.addEventListener("change", () => {
-  writeStored(AI_MOTION_PACING_KEY, aiMotionPacingInput.value === "pairs" ? "pairs" : "continuous");
 });
 loadAiMotionPreferences();
 updateAiMotionVisibility();
@@ -2987,22 +2986,16 @@ viewer3dCloseBtn?.addEventListener("click", () => {
 const c3dLoadGlbBtn = document.querySelector("#c3d-load-glb-btn");
 const c3dLoadGlbInput = document.querySelector("#c3d-load-glb-input");
 const viewer3dCaptureBtn = document.querySelector("#viewer3d-capture-btn");
-const viewer3dTurntableBtn = document.querySelector("#viewer3d-turntable-btn");
-const viewer3dTurntableCount = document.querySelector("#viewer3d-turntable-count");
-const viewer3dTurntableSweep = document.querySelector("#viewer3d-turntable-sweep");
 const viewer3dFramesBg = document.querySelector("#viewer3d-frames-bg");
-const viewer3dFramesReplace = document.querySelector("#viewer3d-frames-replace");
 const viewer3dFramesStatus = document.querySelector("#viewer3d-frames-status");
 const viewer3dApplyColorBtn = document.querySelector("#viewer3d-apply-color-btn");
 const viewer3dFrontAxisSelect = document.querySelector("#viewer3d-front-axis");
 const viewer3dShadingBtn = document.querySelector("#viewer3d-shading-btn");
 const viewer3dColorStatus = document.querySelector("#viewer3d-color-status");
-const viewer3dLtxGuideBtn = document.querySelector("#viewer3d-ltx-guide-btn");
 
 let viewer3dModelLoaded = false; // a model is in the WebGL viewer (built or imported)
 let viewer3dFramesBusy = false;
 let viewer3dCaptureCount = 0;
-let viewer3dTurntableCount_ = 0;
 
 function setViewer3dFramesStatus(text, isError = false) {
   if (!viewer3dFramesStatus) return;
@@ -3030,8 +3023,6 @@ function updateViewer3dShadingButton() {
 function updateViewer3dFrameControls() {
   const ready = viewer3dModelLoaded && Boolean(glbViewer) && !viewer3dFramesBusy && !busy;
   if (viewer3dCaptureBtn) viewer3dCaptureBtn.disabled = !ready;
-  if (viewer3dTurntableBtn) viewer3dTurntableBtn.disabled = !ready;
-  if (viewer3dLtxGuideBtn) viewer3dLtxGuideBtn.disabled = !ready;
   if (viewer3dApplyColorBtn) viewer3dApplyColorBtn.disabled = !ready || !originalGlbBuffer;
   if (viewer3dFrontAxisSelect) viewer3dFrontAxisSelect.disabled = !ready;
   if (viewer3dSaveBtn && lastGeneratedGlb) viewer3dSaveBtn.disabled = false;
@@ -3186,52 +3177,6 @@ async function captureViewer3dCurrentView() {
   }
 }
 
-async function renderViewer3dTurntableToVideo() {
-  if (!viewer3dModelLoaded || !glbViewer || viewer3dFramesBusy) return;
-  const count = Math.max(2, Number(viewer3dTurntableCount?.value) || 12);
-  const sweep = viewer3dTurntableSweep?.value === "180" ? 180 : 360;
-  const background = viewer3dFramesBg?.value || "dark";
-  const replace = Boolean(viewer3dFramesReplace?.checked);
-  viewer3dFramesBusy = true;
-  updateViewer3dFrameControls();
-  setViewer3dFramesStatus(`Rendering turntable frame 1 of ${count}…`);
-  const blobs = [];
-  try {
-    const { width, height } = viewer3dFrameSize();
-    for (let i = 0; i < count; i += 1) {
-      // 360°: step 360/N so the loop never repeats the first frame.
-      // 180°: centered on the current view, from -90° to +90° in N-1 steps.
-      const yawOffset = sweep === 360
-        ? (i * 2 * Math.PI) / count
-        : -Math.PI / 2 + (i * Math.PI) / (count - 1);
-      blobs.push(await glbViewer.captureFrame({ width, height, background, yawOffset }));
-      setViewer3dFramesStatus(`Rendering turntable frame ${Math.min(i + 2, count)} of ${count}…`);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    viewer3dTurntableCount_ += 1;
-    const newItems = [];
-    for (let i = 0; i < blobs.length; i += 1) {
-      newItems.push(await pngBlobToItem(blobs[i], `3d-turntable-${padFrameNumber(i + 1)}.png`));
-    }
-    const replacedCount = replace ? items.length : 0;
-    addViewer3dItems(newItems, replace);
-    const sweepLabel = sweep === 360 ? "360°" : "180°";
-    const msg = `Added ${newItems.length} turntable frames (${sweepLabel}) to Video` +
-      (replace && replacedCount ? `, replacing ${replacedCount} earlier frame${replacedCount === 1 ? "" : "s"}` : "") +
-      " — click Preview or Export video.";
-    setViewer3dFramesStatus(msg);
-    setStatus(msg);
-    logEvent("info", msg);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    setViewer3dFramesStatus(`Turntable render failed: ${message}`, true);
-    logEvent("error", `3D turntable render failed: ${message}`, error);
-  } finally {
-    viewer3dFramesBusy = false;
-    updateViewer3dFrameControls();
-  }
-}
-
 c3dLoadGlbBtn?.addEventListener("click", () => c3dLoadGlbInput?.click());
 c3dLoadGlbInput?.addEventListener("change", async () => {
   const file = c3dLoadGlbInput.files?.[0];
@@ -3316,63 +3261,7 @@ async function applyPhotoColorsToActiveGlb() {
   }
 }
 
-async function sendViewer3dGuideToLtx() {
-  if (!viewer3dModelLoaded || !glbViewer || viewer3dFramesBusy) return;
-  const count = 5;
-  const sweep = viewer3dTurntableSweep?.value === "180" ? 180 : 360;
-  const background = viewer3dFramesBg?.value || "dark";
-  const replace = Boolean(viewer3dFramesReplace?.checked);
-  viewer3dFramesBusy = true;
-  updateViewer3dFrameControls();
-  setViewer3dFramesStatus(`Rendering 3D LTX guide frame 1 of ${count}…`);
-  const blobs = [];
-  try {
-    const { width, height } = viewer3dFrameSize();
-    for (let i = 0; i < count; i += 1) {
-      const yawOffset = sweep === 360
-        ? (i / (count - 1)) * Math.PI * 2
-        : (-Math.PI / 2) + (i / (count - 1)) * Math.PI;
-      setViewer3dFramesStatus(`Rendering 3D LTX guide frame ${i + 1} of ${count}…`);
-      const blob = await glbViewer.captureFrame({ width, height, yawOffset, background });
-      blobs.push(blob);
-    }
-    const newItems = [];
-    for (let i = 0; i < blobs.length; i += 1) {
-      newItems.push(await pngBlobToItem(blobs[i], `3d-ltx-guide-${padFrameNumber(i + 1)}.png`));
-    }
-    addViewer3dItems(newItems, replace);
-
-    // Switch Interpolation to LTX-Video + Continuous, and fill a default orbit prompt if empty.
-    interpolationInput.value = "ltxv";
-    updateAiMotionVisibility();
-    if (aiMotionPacingInput) {
-      aiMotionPacingInput.value = "continuous";
-      writeStored(AI_MOTION_PACING_KEY, "continuous");
-    }
-    if (aiMotionPromptInput && !aiMotionPromptInput.value.trim()) {
-      aiMotionPromptInput.value = DEFAULT_3D_ORBIT_LTX_PROMPT;
-      writeStored(AI_MOTION_PROMPT_KEY, DEFAULT_3D_ORBIT_LTX_PROMPT);
-    }
-    updateSummary();
-    updateButtons();
-
-    const sweepLabel = sweep === 360 ? "360°" : "180°";
-    const msg = `Loaded ${count} 3D guide keyframes (${sweepLabel}) and switched to LTX-Video Continuous — click Preview or Export video.`;
-    setViewer3dFramesStatus(msg);
-    setStatus(msg);
-    logEvent("info", msg);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    setViewer3dFramesStatus(`Could not render 3D guide frames: ${message}`, true);
-    logEvent("error", `3D LTX guide render failed: ${message}`, error);
-  } finally {
-    viewer3dFramesBusy = false;
-    updateViewer3dFrameControls();
-  }
-}
-
 viewer3dCaptureBtn?.addEventListener("click", () => captureViewer3dCurrentView());
-viewer3dTurntableBtn?.addEventListener("click", () => renderViewer3dTurntableToVideo());
 viewer3dApplyColorBtn?.addEventListener("click", () => applyPhotoColorsToActiveGlb());
 viewer3dShadingBtn?.addEventListener("click", () => {
   if (!glbViewer || !glbViewer.hasColor()) return;
@@ -3380,7 +3269,6 @@ viewer3dShadingBtn?.addEventListener("click", () => {
   glbViewer.setShadingMode(next);
   updateViewer3dShadingButton();
 });
-viewer3dLtxGuideBtn?.addEventListener("click", () => sendViewer3dGuideToLtx());
 
 for (const button of [copyLogBtn, downloadLogBtn, clearLogBtn]) {
   button?.addEventListener("click", (event) => event.stopPropagation());
