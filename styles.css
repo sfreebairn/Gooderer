@@ -1242,13 +1242,6 @@ details[open] > summary .collapse-title::before { transform: rotate(90deg); }
   align-self: center;
 }
 
-.viewer3d-frames-sep {
-  align-self: stretch;
-  width: 1px;
-  background: var(--line);
-  margin: 0 2px;
-}
-
 .viewer3d-frames-status {
   margin: 10px 0 0;
   min-height: 1.2em;
@@ -1261,7 +1254,6 @@ details[open] > summary .collapse-title::before { transform: rotate(90deg); }
 }
 
 @media (max-width: 640px) {
-  .viewer3d-frames-sep { display: none; }
   .viewer3d-frames-controls .btn { width: 100%; }
 }
 
@@ -1419,4 +1411,35 @@ details.collapse-panel.viewer3d-panel[open] > summary.collapse-summary,
 details.collapse-panel.rendered-panel[open] > summary.collapse-summary,
 details.collapse-panel.log-panel[open] > summary.collapse-summary {
   margin: 0 -14px;
+}
+
+/* 3D surface & color bar and LTX pacing selector */
+.viewer3d-color-bar {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-2);
+  min-width: 0;
+}
+
+.viewer3d-color-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.ai-motion-pacing-field {
+  flex: 0 1 260px;
+  min-width: 210px;
+}
+
+.ai-motion-pacing-field select {
+  padding: 8px 12px;
+}
+
+@media (max-width: 640px) {
+  .viewer3d-color-controls .btn { width: 100%; }
+  .ai-motion-pacing-field { flex: 1 1 100%; }
 }
